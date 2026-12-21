@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@proflux/api": "*",
     "@proflux/shared": "*",
     "lucide-react": "^0.475.0",
     "next": "^15.1.7",

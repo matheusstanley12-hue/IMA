@@ -1,11 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-
-const envPath = path.resolve(process.cwd(), '.env');
-if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
-  process.loadEnvFile(envPath);
-}
 import { DEFAULT_CONDITION_THRESHOLDS } from '@proflux/shared';
 import type { DatabaseContext } from './index.js';
 import { getDatabaseContext } from './index.js';
@@ -160,6 +155,10 @@ export async function bootstrapSystemDefaults(ctx: DatabaseContext): Promise<voi
 // CLI execution
 const isDirectRun = process.argv[1]?.endsWith('seed.ts') || process.argv[1]?.endsWith('seed.js');
 if (isDirectRun) {
+  const envPath = path.resolve(process.cwd(), '.env');
+  if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(envPath);
+  }
   (async () => {
     const ctx = await getDatabaseContext();
     await runMigrations(ctx);

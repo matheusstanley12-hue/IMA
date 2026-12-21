@@ -7,5 +7,7 @@ dist/
 .env.local
 apps/api/data/
 apps/api/uploads/
+apps/web/data/
+apps/web/uploads/
 coverage/
 .turbo/

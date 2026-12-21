@@ -139,7 +139,12 @@ async function processSingleActivity(
 
   // 4. Persist Media Attachments (Photos/Videos)
   if (data.media && data.media.length > 0) {
-    const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR ?? 'uploads');
+    const uploadDir =
+      process.env.UPLOAD_DIR
+        ? path.resolve(process.cwd(), process.env.UPLOAD_DIR)
+        : process.env.VERCEL
+          ? '/tmp/proflux-uploads'
+          : path.resolve(process.cwd(), 'uploads');
     fs.mkdirSync(uploadDir, { recursive: true });
 
     for (const m of data.media) {

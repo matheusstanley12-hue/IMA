@@ -262,7 +262,11 @@ export async function registerReportRoutes(app: FastifyInstance, db: AppDatabase
 
         if (mediaRows.length > 0) {
           sectionHeader('5. EVIDÊNCIAS FOTOGRÁFICAS');
-          const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR ?? 'uploads');
+          const uploadDir = process.env.UPLOAD_DIR
+            ? path.resolve(process.cwd(), process.env.UPLOAD_DIR)
+            : process.env.VERCEL
+              ? '/tmp/proflux-uploads'
+              : path.resolve(process.cwd(), 'uploads');
           for (const m of mediaRows) {
             doc.text(`• ${m.fileName}${m.caption ? ` — ${m.caption}` : ''}`);
             const localFile = path.join(uploadDir, path.basename(m.storagePath));
