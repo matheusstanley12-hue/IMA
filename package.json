@@ -17,6 +17,9 @@
     "db:seed": "npm run db:seed --workspace=@proflux/api",
     "typecheck": "npm run typecheck --workspace=@proflux/shared && npm run typecheck --workspace=@proflux/api && npm run typecheck --workspace=@proflux/web"
   },
+  "devDependencies": {
+    "next": "^15.1.7"
+  },
   "engines": {
     "node": ">=20.0.0"
   }
