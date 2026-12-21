@@ -26,7 +26,15 @@ export async function createDatabaseContext(options?: {
   const databaseUrl = options?.databaseUrl ?? process.env.DATABASE_URL;
 
   if (databaseUrl && databaseUrl.trim().length > 0) {
-    const pool = new pg.Pool({ connectionString: databaseUrl });
+    const isRemoteSsl =
+      databaseUrl.includes('supabase.co') ||
+      databaseUrl.includes('supabase.com') ||
+      databaseUrl.includes('sslmode=require') ||
+      process.env.DB_SSL === 'true';
+    const pool = new pg.Pool({
+      connectionString: databaseUrl,
+      ssl: isRemoteSsl ? { rejectUnauthorized: false } : undefined,
+    });
     const db = drizzlePg(pool, { schema });
     return {
       db,

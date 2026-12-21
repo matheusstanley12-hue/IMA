@@ -1,4 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
+
+const envPath = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(envPath);
+}
 import { DEFAULT_CONDITION_THRESHOLDS } from '@proflux/shared';
 import type { DatabaseContext } from './index.js';
 import { getDatabaseContext } from './index.js';
