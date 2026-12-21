@@ -3,7 +3,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { DEFAULT_CONDITION_THRESHOLDS } from '@proflux/shared';
 import type { AppDatabase } from '../db/index.js';
-import { alertParameters, alerts, equipments, workOrders } from '../db/schema.js';
+import { alertParameters, alerts, clients, equipments, operationalUnits, workOrders } from '../db/schema.js';
 import { canAccessClient, requirePermission, resolveUserScope } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
 
@@ -34,7 +34,23 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
               .orderBy(desc(alerts.createdAt))
           : await db.select().from(alerts).orderBy(desc(alerts.createdAt));
 
-      return { items };
+      const [clientList, unitList, eqList] = await Promise.all([
+        db.select({ id: clients.id, tradeName: clients.tradeName }).from(clients),
+        db.select({ id: operationalUnits.id, name: operationalUnits.name }).from(operationalUnits),
+        db.select({ id: equipments.id, model: equipments.model }).from(equipments),
+      ]);
+      const cMap = new Map(clientList.map((c) => [c.id, c.tradeName]));
+      const uMap = new Map(unitList.map((u) => [u.id, u.name]));
+      const eMap = new Map(eqList.map((e) => [e.id, e.model]));
+
+      return {
+        items: items.map((a) => ({
+          ...a,
+          clientName: cMap.get(a.clientId) ?? '-',
+          unitName: a.unitId ? uMap.get(a.unitId) ?? '-' : null,
+          equipmentModel: a.equipmentId ? eMap.get(a.equipmentId) ?? '-' : null,
+        })),
+      };
     }
   );
 

@@ -207,6 +207,67 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
   );
 
   app.get(
+    '/api/users/executors',
+    { preHandler: [authenticate] },
+    async () => {
+      const list = await db
+        .select({
+          id: users.id,
+          name: users.name,
+          role: users.role,
+          active: users.active,
+        })
+        .from(users)
+        .orderBy(users.name);
+      return {
+        items: list.filter((u) => u.active && u.role !== 'CLIENT'),
+      };
+    }
+  );
+
+  app.put(
+    '/api/users/:id/scopes',
+    { preHandler: [requirePermission('users:manage')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const body = request.body as {
+        scopes?: Array<{
+          clientId: string;
+          unitId?: string | null;
+          areaId?: string | null;
+          equipmentId?: string | null;
+        }>;
+      };
+      if (!Array.isArray(body?.scopes)) {
+        return reply.code(400).send({ error: 'Campo "scopes" deve ser uma lista.' });
+      }
+      await db.delete(userScopes).where(eq(userScopes.userId, id));
+      if (body.scopes.length > 0) {
+        await db.insert(userScopes).values(
+          body.scopes.map((sc) => ({
+            userId: id,
+            clientId: sc.clientId,
+            unitId: sc.unitId ?? null,
+            areaId: sc.areaId ?? null,
+            equipmentId: sc.equipmentId ?? null,
+          }))
+        );
+      }
+      const updated = await db.select().from(userScopes).where(eq(userScopes.userId, id));
+      await writeAuditLog(db, {
+        userId: request.user.id,
+        userRole: request.user.role,
+        action: 'UPDATE_USER_SCOPES',
+        entityType: 'USER',
+        entityId: id,
+        after: updated,
+        ipAddress: request.ip,
+      });
+      return reply.send({ scopes: updated });
+    }
+  );
+
+  app.get(
     '/api/audit-logs',
     { preHandler: [requirePermission('audit:read')] },
     async (request) => {

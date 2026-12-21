@@ -11,3 +11,4 @@ apps/web/data/
 apps/web/uploads/
 coverage/
 .turbo/
+*.tsbuildinfo

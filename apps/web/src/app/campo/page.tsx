@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -9,13 +9,39 @@ import {
   CheckCircle2,
   CloudOff,
   CloudUpload,
+  Eraser,
   MapPin,
   RefreshCw,
+  Trash2,
   Wifi,
   WifiOff,
   Wrench,
+  X,
 } from 'lucide-react';
 import { apiFetch, getSession } from '@/lib/api';
+
+interface FormFieldDef {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+  options?: string[];
+  unit?: string;
+  conditionalOn?: {
+    fieldKey: string;
+    operator: 'eq' | 'neq' | 'gt' | 'lt' | 'in';
+    value: string | number | boolean | string[];
+  };
+}
+
+interface OfflineFormTemplate {
+  id: string;
+  code: string;
+  name: string;
+  activityType: string;
+  activeVersion: number;
+  fields: FormFieldDef[];
+}
 
 interface OfflineBundle {
   generatedAt: string;
@@ -24,6 +50,7 @@ interface OfflineBundle {
   areas: Array<{ id: string; unitId: string; name: string }>;
   tags: Array<{ id: string; areaId: string; code: string; conveyorName: string }>;
   equipments: Array<{ id: string; tagId: string; manufacturer: string; model: string; bladeModel: string | null }>;
+  forms?: OfflineFormTemplate[];
   workOrders?: Array<{ id: string; orderNumber: string; description: string; status: string; equipmentId: string | null }>;
 }
 
@@ -43,6 +70,10 @@ interface QueuedActivity {
   tagId: string;
   equipmentId: string;
   activityType: string;
+  formTemplateId?: string | null;
+  formVersion?: number | null;
+  formResponses?: Record<string, unknown>;
+  measurements?: Record<string, unknown>;
   startedAt: string;
   finishedAt: string;
   latitude: number | null;
@@ -69,6 +100,29 @@ interface QueuedActivity {
 const BUNDLE_KEY = 'proflux_offline_bundle_v1';
 const QUEUE_KEY = 'proflux_offline_queue_v1';
 
+function isFieldVisible(field: FormFieldDef, responses: Record<string, unknown>): boolean {
+  if (!field.conditionalOn) return true;
+  const { fieldKey, operator, value } = field.conditionalOn;
+  const current = responses[fieldKey];
+  if (current === undefined || current === null || current === '') return false;
+  switch (operator) {
+    case 'eq':
+      return String(current).toLowerCase() === String(value).toLowerCase();
+    case 'neq':
+      return String(current).toLowerCase() !== String(value).toLowerCase();
+    case 'gt':
+      return Number(current) > Number(value);
+    case 'lt':
+      return Number(current) < Number(value);
+    case 'in':
+      return Array.isArray(value)
+        ? value.map((v) => String(v).toLowerCase()).includes(String(current).toLowerCase())
+        : String(current).toLowerCase().includes(String(value).toLowerCase());
+    default:
+      return true;
+  }
+}
+
 export default function CampoOfflinePage() {
   const router = useRouter();
   const [online, setOnline] = useState(true);
@@ -77,7 +131,14 @@ export default function CampoOfflinePage() {
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [photos, setPhotos] = useState<MediaAttachment[]>([]);
+  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
+  const [formResponses, setFormResponses] = useState<Record<string, unknown>>({});
+  const [startedAtIso, setStartedAtIso] = useState(() => new Date().toISOString());
+
+  // Interactive Signature Canvas
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingRef = useRef(false);
+  const [hasSignatureInk, setHasSignatureInk] = useState(false);
 
   const [form, setForm] = useState({
     workOrderId: '',
@@ -102,7 +163,11 @@ export default function CampoOfflinePage() {
 
   const persistQueue = useCallback((next: QueuedActivity[]) => {
     setQueue(next);
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    try {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    } catch {
+      setStatusMsg('Aviso: espaço local limitado — sincronize para liberar espaço de mídia.');
+    }
   }, []);
 
   const downloadOfflineBundle = useCallback(async (silent = false) => {
@@ -112,7 +177,7 @@ export default function CampoOfflinePage() {
       localStorage.setItem(BUNDLE_KEY, JSON.stringify(b));
       if (!silent) {
         setStatusMsg(
-          `Base offline atualizada (${b.clients.length} clientes, ${b.equipments.length} equipamentos).`
+          `Base offline atualizada (${b.clients.length} clientes, ${b.equipments.length} equipamentos, ${b.forms?.length ?? 0} formulários).`
         );
       }
     } catch (e) {
@@ -132,14 +197,21 @@ export default function CampoOfflinePage() {
     setOnline(navigator.onLine);
     const savedBundle = localStorage.getItem(BUNDLE_KEY);
     if (savedBundle) {
-      try { setBundle(JSON.parse(savedBundle)); } catch { /* ignore */ }
+      try {
+        setBundle(JSON.parse(savedBundle));
+      } catch {
+        /* ignore */
+      }
     }
     const savedQueue = localStorage.getItem(QUEUE_KEY);
     if (savedQueue) {
-      try { setQueue(JSON.parse(savedQueue)); } catch { /* ignore */ }
+      try {
+        setQueue(JSON.parse(savedQueue));
+      } catch {
+        /* ignore */
+      }
     }
 
-    // Automatically pull fresh bundle when online so dropdowns are ready immediately
     if (navigator.onLine) {
       downloadOfflineBundle(true);
     }
@@ -153,6 +225,15 @@ export default function CampoOfflinePage() {
       window.removeEventListener('offline', onOffline);
     };
   }, [router, downloadOfflineBundle]);
+
+  const activeTemplate = useMemo(() => {
+    return (bundle?.forms ?? []).find((f) => f.activityType === form.activityType) ?? null;
+  }, [bundle, form.activityType]);
+
+  // Reset dynamic checklist responses when activity type changes
+  useEffect(() => {
+    setFormResponses({});
+  }, [form.activityType]);
 
   const syncQueue = useCallback(async () => {
     const pending = queue.filter((q) => q.syncStatus !== 'SYNCED');
@@ -193,6 +274,56 @@ export default function CampoOfflinePage() {
     }
   }, [online, queue, syncQueue]);
 
+  // Signature Pad helpers
+  const getCanvasPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const handleSigDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.setPointerCapture(e.pointerId);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getCanvasPos(e);
+    ctx.strokeStyle = '#04132B';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    drawingRef.current = true;
+    setHasSignatureInk(true);
+  };
+
+  const handleSigMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawingRef.current) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const { x, y } = getCanvasPos(e);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const handleSigUp = () => {
+    drawingRef.current = false;
+  };
+
+  const clearSignature = () => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasSignatureInk(false);
+  };
+
   const captureGeo = () => {
     if (!navigator.geolocation) {
       setStatusMsg('Geolocalização não suportada neste navegador.');
@@ -207,7 +338,7 @@ export default function CampoOfflinePage() {
     );
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
     const loaded: MediaAttachment[] = [];
@@ -217,15 +348,18 @@ export default function CampoOfflinePage() {
         reader.onload = () => resolve(String(reader.result ?? ''));
         reader.readAsDataURL(file);
       });
+      const isVideo = file.type.startsWith('video/');
+      const isImage = file.type.startsWith('image/');
       loaded.push({
         fileName: file.name,
-        mimeType: file.type || 'image/jpeg',
-        category: 'PHOTO',
+        mimeType: file.type || 'application/octet-stream',
+        category: isVideo ? 'VIDEO' : isImage ? 'PHOTO' : 'ATTACHMENT',
         dataBase64: base64,
       });
     }
-    setPhotos((prev) => [...prev, ...loaded]);
-    setStatusMsg(`${loaded.length} foto(s) anexada(s) para envio.`);
+    setAttachments((prev) => [...prev, ...loaded]);
+    setStatusMsg(`${loaded.length} evidência(s) anexada(s) para envio.`);
+    e.target.value = '';
   };
 
   const handleOpenFieldWorkOrder = async () => {
@@ -251,6 +385,7 @@ export default function CampoOfflinePage() {
         }),
       });
       setStatusMsg(`Ordem de serviço ${wo.orderNumber} aberta em campo com sucesso!`);
+      downloadOfflineBundle(true);
     } catch (e) {
       setStatusMsg(e instanceof Error ? e.message : 'Erro ao abrir OS em campo.');
     }
@@ -258,6 +393,30 @@ export default function CampoOfflinePage() {
 
   const handleSaveActivity = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Validate required visible checklist fields
+    const dynamicFields = (activeTemplate?.fields ?? []).filter(
+      (f) => f.type !== 'PHOTO' && f.type !== 'SIGNATURE' && f.type !== 'ATTACHMENT'
+    );
+    const measurements: Record<string, unknown> = {};
+    for (const field of dynamicFields) {
+      if (!isFieldVisible(field, formResponses)) continue;
+      const val = formResponses[field.key];
+      if (field.required && (val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0))) {
+        setStatusMsg(`Preencha o campo obrigatório do checklist: "${field.label}".`);
+        return;
+      }
+      if ((field.type === 'NUMBER' || field.type === 'PERCENTAGE') && val !== undefined && val !== '') {
+        measurements[field.label] = field.unit ? `${val} ${field.unit}` : val;
+      }
+    }
+
+    // Export real PNG signature if drawn on canvas, otherwise text fallback
+    let signatureDataUrl = form.signedBy ? `signed:${form.signedBy}` : '';
+    if (hasSignatureInk && canvasRef.current) {
+      signatureDataUrl = canvasRef.current.toDataURL('image/png');
+    }
+
     const now = new Date();
     const newItem: QueuedActivity = {
       clientUuid: crypto.randomUUID(),
@@ -268,7 +427,11 @@ export default function CampoOfflinePage() {
       tagId: form.tagId,
       equipmentId: form.equipmentId,
       activityType: form.activityType,
-      startedAt: new Date(now.getTime() - 15 * 60_000).toISOString(),
+      formTemplateId: activeTemplate?.id ?? null,
+      formVersion: activeTemplate?.activeVersion ?? null,
+      formResponses,
+      measurements,
+      startedAt: startedAtIso,
       finishedAt: now.toISOString(),
       latitude: coords?.lat ?? null,
       longitude: coords?.lng ?? null,
@@ -282,8 +445,8 @@ export default function CampoOfflinePage() {
       beltDamageNotes: form.beltDamageNotes || null,
       technicalNotes: form.technicalNotes,
       recommendations: form.recommendations,
-      signatureDataUrl: form.signedBy ? `signed:${form.signedBy}` : '',
-      media: photos.length > 0 ? photos : undefined,
+      signatureDataUrl,
+      media: attachments.length > 0 ? attachments : undefined,
       bladeReplacement:
         form.activityType === 'SUBSTITUICAO_LAMINA'
           ? {
@@ -291,7 +454,7 @@ export default function CampoOfflinePage() {
               operatingHoursAchieved: form.operatingHoursAtEvent
                 ? Number(form.operatingHoursAtEvent)
                 : null,
-              newModel: form.newBladeModel || 'LAM-PROFLUX-PADRAO',
+              newModel: form.newBladeModel || 'LAM-IMA-PADRAO',
               newMaterial: form.newBladeMaterial,
               newQuantity: 1,
             }
@@ -302,7 +465,10 @@ export default function CampoOfflinePage() {
     const updated = [newItem, ...queue];
     persistQueue(updated);
     setForm({ ...form, technicalNotes: '', recommendations: '' });
-    setPhotos([]);
+    setFormResponses({});
+    setAttachments([]);
+    clearSignature();
+    setStartedAtIso(new Date().toISOString());
     setStatusMsg(
       online
         ? 'Atividade salva localmente e enviada para sincronização automática.'
@@ -310,11 +476,30 @@ export default function CampoOfflinePage() {
     );
   };
 
+  const clearSyncedQueue = () => {
+    const remaining = queue.filter((q) => q.syncStatus !== 'SYNCED');
+    persistQueue(remaining);
+    setStatusMsg('Registros já sincronizados foram limpos do histórico local.');
+  };
+
+  const retryFailedItems = () => {
+    const updated = queue.map((q) =>
+      q.syncStatus === 'ERROR' ? { ...q, syncStatus: 'PENDING' as const, syncError: undefined } : q
+    );
+    persistQueue(updated);
+  };
+
   const units = (bundle?.units ?? []).filter((u) => u.clientId === form.clientId);
   const areas = (bundle?.areas ?? []).filter((a) => a.unitId === form.unitId);
   const tags = (bundle?.tags ?? []).filter((t) => t.areaId === form.areaId);
   const eqs = (bundle?.equipments ?? []).filter((e) => e.tagId === form.tagId);
   const pendingCount = queue.filter((q) => q.syncStatus !== 'SYNCED').length;
+  const syncedCount = queue.filter((q) => q.syncStatus === 'SYNCED').length;
+  const errorCount = queue.filter((q) => q.syncStatus === 'ERROR').length;
+
+  const dynamicFields = (activeTemplate?.fields ?? []).filter(
+    (f) => f.type !== 'PHOTO' && f.type !== 'SIGNATURE' && f.type !== 'ATTACHMENT'
+  );
 
   return (
     <div className="min-h-screen bg-[#04132B] text-slate-100 pb-12">
@@ -327,7 +512,7 @@ export default function CampoOfflinePage() {
           <div>
             <div className="text-sm font-bold">IMA — APP CAMPO OFFLINE</div>
             <div className="text-[11px] text-slate-400">
-              Execução Industrial com Fila Persistente e Auto-Sync
+              Execução Industrial com Checklist Versionado, Assinatura e Auto-Sync
             </div>
           </div>
         </div>
@@ -349,7 +534,7 @@ export default function CampoOfflinePage() {
               Base local:{' '}
               <strong>
                 {bundle
-                  ? `${bundle.clients.length} cliente(s), ${bundle.equipments.length} equipamento(s)`
+                  ? `${bundle.clients.length} cliente(s), ${bundle.equipments.length} equipamento(s), ${bundle.forms?.length ?? 0} formulários`
                   : 'Carregando...'}
               </strong>
             </div>
@@ -357,7 +542,7 @@ export default function CampoOfflinePage() {
               Fila pendente: <strong className="text-[#F96302]">{pendingCount} registro(s)</strong>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => downloadOfflineBundle(false)}
@@ -387,9 +572,14 @@ export default function CampoOfflinePage() {
         {/* Activity Form */}
         <form onSubmit={handleSaveActivity} className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[#F96302] uppercase tracking-wider">
-              Iniciar Atividade de Campo
-            </h2>
+            <div>
+              <h2 className="text-sm font-bold text-[#F96302] uppercase tracking-wider">
+                Iniciar Atividade de Campo
+              </h2>
+              <div className="text-[11px] text-slate-400">
+                Início registrado: {new Date(startedAtIso).toLocaleTimeString('pt-BR')}
+              </div>
+            </div>
             <button
               type="button"
               onClick={handleOpenFieldWorkOrder}
@@ -416,9 +606,11 @@ export default function CampoOfflinePage() {
             >
               <option value="INSPECAO">Inspeção de Raspador</option>
               <option value="INSTALACAO_RASPADOR">Instalação de Raspador</option>
+              <option value="INSTALACAO_EQUIPAMENTO">Instalação de Outro Equipamento</option>
               <option value="SUBSTITUICAO_LAMINA">Substituição de Lâminas</option>
               <option value="TROCA_COMPONENTE">Troca de Componentes</option>
               <option value="REGISTRO_OCORRENCIA">Registro de Ocorrência</option>
+              <option value="OUTRA">Outra Atividade</option>
             </select>
 
             <select
@@ -502,7 +694,7 @@ export default function CampoOfflinePage() {
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">
-                Horas Reais de Operação (opcional)
+                Horas Reais de Operação (horímetro)
               </label>
               <input
                 type="number"
@@ -514,17 +706,150 @@ export default function CampoOfflinePage() {
             </div>
           </div>
 
+          {/* Dynamic Versioned Checklist from Admin Templates */}
+          {activeTemplate && dynamicFields.length > 0 && (
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#38BDF8] uppercase">
+                  Checklist Padronizado: {activeTemplate.name}
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                  {activeTemplate.code} v{activeTemplate.activeVersion}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {dynamicFields.map((field) => {
+                  if (!isFieldVisible(field, formResponses)) return null;
+                  const val = formResponses[field.key];
+                  return (
+                    <div key={field.key} className={field.type === 'TEXTAREA' || field.type === 'MULTI_SELECT' ? 'sm:col-span-2' : ''}>
+                      <label className="block text-xs text-slate-300 mb-1">
+                        {field.label} {field.unit ? `(${field.unit})` : ''}
+                        {field.required && <span className="text-[#F96302] ml-0.5">*</span>}
+                      </label>
+                      {field.type === 'TEXTAREA' ? (
+                        <textarea
+                          rows={2}
+                          required={field.required}
+                          value={String(val ?? '')}
+                          onChange={(e) => setFormResponses((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                        />
+                      ) : field.type === 'NUMBER' || field.type === 'PERCENTAGE' ? (
+                        <input
+                          type="number"
+                          step="any"
+                          required={field.required}
+                          min={field.type === 'PERCENTAGE' ? 0 : undefined}
+                          max={field.type === 'PERCENTAGE' ? 100 : undefined}
+                          value={String(val ?? '')}
+                          onChange={(e) =>
+                            setFormResponses((prev) => ({
+                              ...prev,
+                              [field.key]: e.target.value === '' ? '' : Number(e.target.value),
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                        />
+                      ) : field.type === 'BOOLEAN' ? (
+                        <select
+                          required={field.required}
+                          value={val === undefined ? '' : String(val)}
+                          onChange={(e) =>
+                            setFormResponses((prev) => ({
+                              ...prev,
+                              [field.key]: e.target.value === '' ? '' : e.target.value === 'true',
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                        >
+                          <option value="">Selecione...</option>
+                          <option value="true">Sim</option>
+                          <option value="false">Não</option>
+                        </select>
+                      ) : field.type === 'DATE' ? (
+                        <input
+                          type="date"
+                          required={field.required}
+                          value={String(val ?? '')}
+                          onChange={(e) => setFormResponses((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                        />
+                      ) : field.type === 'SINGLE_SELECT' || field.type === 'SELECT_LIST' ? (
+                        <select
+                          required={field.required}
+                          value={String(val ?? '')}
+                          onChange={(e) => setFormResponses((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                        >
+                          <option value="">Selecione uma opção...</option>
+                          {(field.options ?? []).map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : field.type === 'MULTI_SELECT' ? (
+                        <div className="flex flex-wrap gap-2">
+                          {(field.options ?? []).map((opt) => {
+                            const selected = Array.isArray(val) ? val.includes(opt) : false;
+                            return (
+                              <label
+                                key={opt}
+                                className={`px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#2B7FFF]/20 border-[#2B7FFF] text-white'
+                                    : 'bg-slate-800 border-slate-700 text-slate-300'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="mr-1.5"
+                                  checked={selected}
+                                  onChange={(e) => {
+                                    const cur = Array.isArray(val) ? [...val] : [];
+                                    const next = e.target.checked
+                                      ? [...cur, opt]
+                                      : cur.filter((x) => x !== opt);
+                                    setFormResponses((prev) => ({ ...prev, [field.key]: next }));
+                                  }}
+                                />
+                                {opt}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          required={field.required}
+                          value={String(val ?? '')}
+                          onChange={(e) => setFormResponses((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {form.activityType === 'SUBSTITUICAO_LAMINA' && (
             <div className="p-3 rounded-lg bg-slate-800/70 border border-orange-500/40 space-y-2">
               <div className="text-xs font-bold text-[#F96302]">
                 Encerramento de Ciclo & Nova Lâmina
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   required
-                  placeholder="Modelo Nova Lâmina"
+                  placeholder="Modelo Nova Lâmina *"
                   value={form.newBladeModel}
                   onChange={(e) => setForm({ ...form, newBladeModel: e.target.value })}
+                  className="px-3 py-2 rounded bg-slate-900 border border-slate-700 text-xs"
+                />
+                <input
+                  placeholder="Material Nova Lâmina"
+                  value={form.newBladeMaterial}
+                  onChange={(e) => setForm({ ...form, newBladeMaterial: e.target.value })}
                   className="px-3 py-2 rounded bg-slate-900 border border-slate-700 text-xs"
                 />
                 <input
@@ -537,7 +862,7 @@ export default function CampoOfflinePage() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs text-slate-400 mb-1">
                 Condição da Correia Transportadora
@@ -599,26 +924,84 @@ export default function CampoOfflinePage() {
             className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm"
           />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={captureGeo}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs cursor-pointer"
-            >
-              <MapPin className="w-3.5 h-3.5 text-[#F96302]" />
-              {coords ? `GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}` : 'Capturar GPS'}
-            </button>
-            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs cursor-pointer">
-              <Camera className="w-3.5 h-3.5 text-[#38BDF8]" />
-              Fotos ({photos.length})
-              <input type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" />
-            </label>
-            <input
-              required
-              placeholder="Assinatura (Nome do Executante)"
-              value={form.signedBy}
-              onChange={(e) => setForm({ ...form, signedBy: e.target.value })}
-              className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+          {/* GPS + Photo/Video Attachments */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={captureGeo}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#F96302]" />
+                {coords ? `GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}` : 'Capturar GPS'}
+              </button>
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs cursor-pointer">
+                <Camera className="w-3.5 h-3.5 text-[#38BDF8]" />
+                Fotos / Vídeos ({attachments.length})
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  multiple
+                  onChange={handleMediaUpload}
+                  className="hidden"
+                />
+              </label>
+              <input
+                required
+                placeholder="Nome do Executante *"
+                value={form.signedBy}
+                onChange={(e) => setForm({ ...form, signedBy: e.target.value })}
+                className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+              />
+            </div>
+
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={`${att.fileName}-${idx}`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[11px]"
+                  >
+                    <span className="truncate max-w-[160px]">
+                      [{att.category}] {att.fileName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-slate-400 hover:text-red-400 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Real Interactive Drawn Signature Canvas */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-300 font-semibold">
+                Assinatura Digital do Executante (desenhe no quadro — incluída no PDF)
+              </span>
+              <button
+                type="button"
+                onClick={clearSignature}
+                className="inline-flex items-center gap-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                Limpar
+              </button>
+            </div>
+            <canvas
+              ref={canvasRef}
+              width={560}
+              height={120}
+              onPointerDown={handleSigDown}
+              onPointerMove={handleSigMove}
+              onPointerUp={handleSigUp}
+              onPointerLeave={handleSigUp}
+              className="w-full h-28 rounded-lg bg-white border border-slate-600 touch-none cursor-crosshair"
             />
           </div>
 
@@ -631,10 +1014,33 @@ export default function CampoOfflinePage() {
         </form>
 
         {/* Sync Queue List */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
-          <h3 className="text-xs font-bold uppercase text-slate-400">
-            Histórico Local & Fila de Sincronização ({queue.length})
-          </h3>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase text-slate-400">
+              Histórico Local & Fila de Sincronização ({queue.length})
+            </h3>
+            <div className="flex items-center gap-2">
+              {errorCount > 0 && (
+                <button
+                  type="button"
+                  onClick={retryFailedItems}
+                  className="text-[11px] px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 font-semibold cursor-pointer"
+                >
+                  Reenviar Falhas ({errorCount})
+                </button>
+              )}
+              {syncedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={clearSyncedQueue}
+                  className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Limpar Sincronizados ({syncedCount})
+                </button>
+              )}
+            </div>
+          </div>
           {queue.length === 0 ? (
             <p className="text-xs text-slate-500">Nenhuma atividade registrada neste dispositivo.</p>
           ) : (
@@ -647,6 +1053,7 @@ export default function CampoOfflinePage() {
                   <div className="font-bold text-slate-200">{q.activityType}</div>
                   <div className="text-slate-400">
                     {new Date(q.finishedAt).toLocaleString('pt-BR')} — Reman.: {q.remainingConditionPercent ?? '-'}%
+                    {q.media && q.media.length > 0 ? ` · ${q.media.length} anexo(s)` : ''}
                   </div>
                   {q.syncError && <div className="text-red-400 mt-1">{q.syncError}</div>}
                 </div>

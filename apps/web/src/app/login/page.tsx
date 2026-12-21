@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
@@ -140,6 +140,15 @@ export default function LoginPage() {
   const [forgotInfo, setForgotInfo] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = window.localStorage.getItem('proflux_remember_email');
+    if (saved) {
+      setEmail(saved);
+      setRememberMe(true);
+    }
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -151,8 +160,9 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password }),
       });
       setSession(data);
-      if (rememberMe && typeof window !== 'undefined') {
-        window.localStorage.setItem('proflux_remember_email', email);
+      if (typeof window !== 'undefined') {
+        if (rememberMe) window.localStorage.setItem('proflux_remember_email', email);
+        else window.localStorage.removeItem('proflux_remember_email');
       }
       if (data.user.role === 'CLIENT') {
         router.push('/portal');

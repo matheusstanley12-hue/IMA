@@ -23,7 +23,14 @@ interface ReportItem {
 export default function RelatoriosPage() {
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [clients, setClients] = useState<Array<{ id: string; tradeName: string }>>([]);
+  const [units, setUnits] = useState<Array<{ id: string; clientId: string; name: string }>>([]);
+  const [areas, setAreas] = useState<Array<{ id: string; unitId: string; name: string }>>([]);
+
   const [clientId, setClientId] = useState('');
+  const [unitId, setUnitId] = useState('');
+  const [areaId, setAreaId] = useState('');
+  const [year, setYear] = useState('');
+  const [month, setMonth] = useState('');
   const [approvalStatus, setApprovalStatus] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -31,14 +38,26 @@ export default function RelatoriosPage() {
   const load = useCallback(async () => {
     const qs = new URLSearchParams();
     if (clientId) qs.set('clientId', clientId);
+    if (unitId) qs.set('unitId', unitId);
+    if (areaId) qs.set('areaId', areaId);
+    if (year) qs.set('year', year);
+    if (month) qs.set('month', month);
     if (approvalStatus) qs.set('approvalStatus', approvalStatus);
     const res = await apiFetch<{ items: ReportItem[] }>(`/api/reports?${qs.toString()}`);
     setReports(res.items);
-  }, [clientId, approvalStatus]);
+  }, [clientId, unitId, areaId, year, month, approvalStatus]);
 
   useEffect(() => {
-    apiFetch<{ items: Array<{ id: string; tradeName: string }> }>('/api/clients')
-      .then((r) => setClients(r.items))
+    Promise.all([
+      apiFetch<{ items: Array<{ id: string; tradeName: string }> }>('/api/clients'),
+      apiFetch<{ items: Array<{ id: string; clientId: string; name: string }> }>('/api/units'),
+      apiFetch<{ items: Array<{ id: string; unitId: string; name: string }> }>('/api/areas'),
+    ])
+      .then(([c, u, a]) => {
+        setClients(c.items);
+        setUnits(u.items);
+        setAreas(a.items);
+      })
       .catch(() => {});
   }, []);
 
@@ -47,12 +66,18 @@ export default function RelatoriosPage() {
   }, [load]);
 
   const validateReport = async (id: string, nextStatus: string) => {
+    let validationNotes: string | undefined;
+    if (nextStatus === 'REJEITADO') {
+      const note = window.prompt('Informe o motivo da rejeição para correção pelo inspetor:');
+      if (note === null) return;
+      validationNotes = note.trim() || undefined;
+    }
     setErr(null);
     setMsg(null);
     try {
       await apiFetch(`/api/reports/${id}/validate`, {
         method: 'PATCH',
-        body: JSON.stringify({ approvalStatus: nextStatus }),
+        body: JSON.stringify({ approvalStatus: nextStatus, validationNotes }),
       });
       setMsg(`Relatório atualizado para ${nextStatus}.`);
       await load();
@@ -71,10 +96,14 @@ export default function RelatoriosPage() {
     }
   };
 
+  const filteredUnits = clientId ? units.filter((u) => u.clientId === clientId) : units;
+  const filteredAreas = unitId ? areas.filter((a) => a.unitId === unitId) : areas;
+  const currentYear = new Date().getFullYear();
+
   return (
     <AppShell
       title="Relatórios Técnicos & Fluxo de Aprovação"
-      subtitle="Organizados por cliente, unidade, área, ano e mês — geração automática em PDF"
+      subtitle="Organizados por cliente, unidade operacional, área, ano e mês — geração automática em PDF com evidências e assinatura"
     >
       {msg && (
         <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
@@ -87,19 +116,62 @@ export default function RelatoriosPage() {
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5 flex flex-wrap gap-3">
+      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5 grid grid-cols-2 md:grid-cols-6 gap-3">
         <select
           value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-300 text-sm min-w-[200px]"
+          onChange={(e) => {
+            setClientId(e.target.value);
+            setUnitId('');
+            setAreaId('');
+          }}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
         >
           <option value="">Todos os clientes</option>
           {clients.map((c) => <option key={c.id} value={c.id}>{c.tradeName}</option>)}
         </select>
         <select
+          value={unitId}
+          onChange={(e) => {
+            setUnitId(e.target.value);
+            setAreaId('');
+          }}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+        >
+          <option value="">Todas as unidades</option>
+          {filteredUnits.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+        <select
+          value={areaId}
+          onChange={(e) => setAreaId(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+        >
+          <option value="">Todas as áreas</option>
+          {filteredAreas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+        <select
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+        >
+          <option value="">Todos os anos</option>
+          {[currentYear, currentYear - 1, currentYear - 2].map((y) => (
+            <option key={y} value={String(y)}>{y}</option>
+          ))}
+        </select>
+        <select
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+        >
+          <option value="">Todos os meses</option>
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+            <option key={m} value={String(m)}>Mês {String(m).padStart(2, '0')}</option>
+          ))}
+        </select>
+        <select
           value={approvalStatus}
           onChange={(e) => setApprovalStatus(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-300 text-sm min-w-[200px]"
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
         >
           <option value="">Todos os status</option>
           <option value="PENDENTE_VALIDACAO">Pendente Validação</option>
@@ -129,7 +201,7 @@ export default function RelatoriosPage() {
               {reports.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                    Nenhum relatório técnico gerado ainda. Registre uma atividade no App de Campo.
+                    Nenhum relatório técnico encontrado com os filtros aplicados.
                   </td>
                 </tr>
               ) : (
@@ -161,6 +233,9 @@ export default function RelatoriosPage() {
                       >
                         {r.approvalStatus}
                       </span>
+                      {r.validationNotes && (
+                        <div className="text-[11px] text-slate-500 mt-1">{r.validationNotes}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 flex flex-wrap gap-2">
                       <button

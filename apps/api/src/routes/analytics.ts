@@ -12,6 +12,7 @@ import {
   operationalUnits,
   supplyShipments,
   tags,
+  technicalReports,
   users,
   workOrders,
 } from '../db/schema.js';
@@ -198,6 +199,24 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
         monthlyMap.set(ym, cur);
       }
 
+      const [clientListAll, unitListAll, tagListAll, reportListAll] = await Promise.all([
+        db.select({ id: clients.id, tradeName: clients.tradeName }).from(clients),
+        db.select({ id: operationalUnits.id, name: operationalUnits.name }).from(operationalUnits),
+        db.select({ id: tags.id, code: tags.code }).from(tags),
+        db
+          .select({
+            id: technicalReports.id,
+            activityId: technicalReports.activityId,
+            reportCode: technicalReports.reportCode,
+          })
+          .from(technicalReports),
+      ]);
+      const clientNameMap = new Map(clientListAll.map((c) => [c.id, c.tradeName]));
+      const unitNameMap = new Map(unitListAll.map((u) => [u.id, u.name]));
+      const tagCodeMap = new Map(tagListAll.map((t) => [t.id, t.code]));
+      const eqModelMap = new Map(eqList.map((e) => [e.id, `${e.manufacturer} ${e.model}`]));
+      const reportByActMap = new Map(reportListAll.map((r) => [r.activityId, r]));
+
       return {
         kpis: {
           totalInspections: inspections.length,
@@ -218,7 +237,19 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
         activitiesByExecutor: [...byExecutorMap.values()].sort((a, b) => b.count - a.count),
         monthlyEvolution: [...monthlyMap.values()].sort((a, b) => a.month.localeCompare(b.month)),
         overdueEquipmentIds: overdueEquipments.map((e) => e.id),
-        records: actList.slice(0, 100),
+        records: actList.slice(0, 100).map((a) => {
+          const rep = reportByActMap.get(a.id);
+          return {
+            ...a,
+            clientName: clientNameMap.get(a.clientId) ?? '-',
+            unitName: unitNameMap.get(a.unitId) ?? '-',
+            tagCode: tagCodeMap.get(a.tagId) ?? '-',
+            equipmentModel: eqModelMap.get(a.equipmentId) ?? '-',
+            executorName: userMap.get(a.executorUserId) ?? '-',
+            reportId: rep?.id ?? null,
+            reportCode: rep?.reportCode ?? null,
+          };
+        }),
       };
     }
   );
@@ -421,6 +452,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
 
       const byState = new Map<string, number>();
       const byClient = new Map<string, { clientId: string; name: string; count: number; blades: number }>();
+      const byUnit = new Map<string, { unitId: string; name: string; state: string; clientName: string; count: number; blades: number }>();
       const byModel = new Map<string, number>();
 
       for (const e of eqList) {
@@ -437,6 +469,18 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
         cEntry.count++;
         cEntry.blades += e.bladeQuantity ?? 0;
         byClient.set(e.clientId, cEntry);
+
+        const uEntry = byUnit.get(e.unitId) ?? {
+          unitId: e.unitId,
+          name: unit?.name ?? 'Unidade',
+          state: uf,
+          clientName: clientMap.get(e.clientId) ?? 'Cliente',
+          count: 0,
+          blades: 0,
+        };
+        uEntry.count++;
+        uEntry.blades += e.bladeQuantity ?? 0;
+        byUnit.set(e.unitId, uEntry);
 
         byModel.set(e.model, (byModel.get(e.model) ?? 0) + 1);
       }
@@ -464,7 +508,33 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
         },
         byState: [...byState.entries()].map(([state, count]) => ({ state, count })),
         byClient: [...byClient.values()].sort((a, b) => b.count - a.count),
+        byUnit: [...byUnit.values()].sort((a, b) => b.count - a.count),
         byModel: [...byModel.entries()].map(([model, count]) => ({ model, count })),
+      };
+    }
+  );
+
+  app.get(
+    '/api/installed-base/shipments',
+    { preHandler: [requirePermission('installed_base:read')] },
+    async (request) => {
+      const scope = await resolveUserScope(db, request.user);
+      const list = scope.unrestricted
+        ? await db.select().from(supplyShipments).orderBy(desc(supplyShipments.shipmentDate))
+        : scope.clientIds.length > 0
+          ? await db
+              .select()
+              .from(supplyShipments)
+              .where(inArray(supplyShipments.clientId, scope.clientIds))
+              .orderBy(desc(supplyShipments.shipmentDate))
+          : [];
+      const clientList = await db.select({ id: clients.id, tradeName: clients.tradeName }).from(clients);
+      const clientMap = new Map(clientList.map((c) => [c.id, c.tradeName]));
+      return {
+        items: list.map((s) => ({
+          ...s,
+          clientName: clientMap.get(s.clientId) ?? '-',
+        })),
       };
     }
   );

@@ -37,23 +37,33 @@ function dispatchToFastify(
   rawBody?: Buffer
 ): Promise<{ statusCode: number; headers: Record<string, string | string[]>; body: Buffer }> {
   return new Promise((resolve, reject) => {
-    const reqSocket = new PassThrough() as unknown as Socket & {
-      remoteAddress: string;
-      encrypted: boolean;
-      writable: boolean;
-      cork: () => void;
-      uncork: () => void;
-    };
-    reqSocket.remoteAddress = '127.0.0.1';
-    reqSocket.encrypted = true;
-    reqSocket.writable = true;
-    reqSocket.cork = () => {};
-    reqSocket.uncork = () => {};
+    const reqSocket = new PassThrough() as unknown as Socket;
+    const sockMut = reqSocket as unknown as Record<string, unknown>;
+    sockMut.remoteAddress = '127.0.0.1';
+    sockMut.encrypted = true;
+    sockMut.writable = true;
+    sockMut.cork = () => {};
+    sockMut.uncork = () => {};
+    sockMut.setTimeout = () => reqSocket;
+    sockMut.setNoDelay = () => reqSocket;
+    sockMut.setKeepAlive = () => reqSocket;
 
     const nodeReq = new IncomingMessage(reqSocket);
     nodeReq.method = method;
     nodeReq.url = url;
     nodeReq.headers = headers;
+
+    // Lazy _read so both JSON parser AND @fastify/multipart (busboy) read cleanly without ERR_STREAM_PREMATURE_CLOSE
+    let bodyFed = false;
+    nodeReq._read = () => {
+      if (bodyFed) return;
+      bodyFed = true;
+      if (rawBody && rawBody.length > 0) {
+        nodeReq.push(rawBody);
+      }
+      nodeReq.complete = true;
+      nodeReq.push(null);
+    };
 
     const nodeRes = new ServerResponse(nodeReq);
     const chunks: Buffer[] = [];
@@ -99,7 +109,6 @@ function dispatchToFastify(
       return Buffer.from(String(chunk), encoding ?? 'utf8');
     };
 
-    // Intercept body writes without needing a real TCP socket or light-my-request
     (nodeRes as unknown as { write: (...args: unknown[]) => boolean }).write = (
       chunk: unknown,
       encoding?: unknown,
@@ -149,15 +158,7 @@ function dispatchToFastify(
     };
 
     nodeRes.on('error', reject);
-
-    // Emit request directly into Fastify's native HTTP router (zero light-my-request / cookie ESM issue)
     app.routing(nodeReq, nodeRes);
-
-    // Feed request body stream
-    if (rawBody && rawBody.length > 0) {
-      nodeReq.push(rawBody);
-    }
-    nodeReq.push(null);
   });
 }
 

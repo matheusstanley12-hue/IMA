@@ -430,6 +430,7 @@ export const activityMedia = pgTable(
     category: text('category').notNull(),
     caption: text('caption'),
     storagePath: text('storage_path').notNull(),
+    dataBase64: text('data_base64'),
     sizeBytes: integer('size_bytes').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },

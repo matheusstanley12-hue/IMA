@@ -17,11 +17,23 @@ interface InstalledBaseData {
   };
   byState: Array<{ state: string; count: number }>;
   byClient: Array<{ clientId: string; name: string; count: number; blades: number }>;
+  byUnit?: Array<{ unitId: string; name: string; state: string; clientName: string; count: number; blades: number }>;
   byModel: Array<{ model: string; count: number }>;
+}
+interface ShipmentRow {
+  id: string;
+  clientName: string;
+  shipmentDate: string;
+  documentNumber: string | null;
+  itemType: string;
+  productModel: string;
+  supplyMode: string;
+  quantity: number;
 }
 
 export default function ParquePage() {
   const [data, setData] = useState<InstalledBaseData | null>(null);
+  const [shipments, setShipments] = useState<ShipmentRow[]>([]);
   const [clients, setClients] = useState<Array<{ id: string; tradeName: string }>>([]);
   const [shipForm, setShipForm] = useState({
     clientId: '',
@@ -36,12 +48,14 @@ export default function ParquePage() {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    const [ib, cl] = await Promise.all([
+    const [ib, cl, sh] = await Promise.all([
       apiFetch<InstalledBaseData>('/api/installed-base/overview'),
       apiFetch<{ items: Array<{ id: string; tradeName: string }> }>('/api/clients'),
+      apiFetch<{ items: ShipmentRow[] }>('/api/installed-base/shipments'),
     ]);
     setData(ib);
     setClients(cl.items);
+    setShipments(sh.items);
   }, []);
 
   useEffect(() => {
@@ -226,6 +240,51 @@ export default function ParquePage() {
           {saving ? 'Registrando...' : 'Registrar Fornecimento'}
         </button>
       </form>
+
+      {/* Equipamentos por Unidade & Remessas */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 font-bold text-sm">
+            Equipamentos por Unidade Operacional ({data?.byUnit?.length ?? 0})
+          </div>
+          <div className="divide-y divide-slate-100">
+            {(data?.byUnit?.length ?? 0) === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">Nenhuma unidade com equipamento instalado.</div>
+            ) : (
+              data?.byUnit?.map((u) => (
+                <div key={u.unitId} className="px-5 py-3 flex justify-between text-xs">
+                  <div>
+                    <div className="font-bold text-slate-900">{u.name} ({u.state})</div>
+                    <div className="text-slate-500">{u.clientName}</div>
+                  </div>
+                  <div className="text-right font-semibold">{u.count} eq. · {u.blades} lâm.</div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 font-bold text-sm">
+            Histórico de Remessas / Fornecimentos ({shipments.length})
+          </div>
+          <div className="divide-y divide-slate-100">
+            {shipments.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">Nenhuma remessa registrada ainda.</div>
+            ) : (
+              shipments.map((s) => (
+                <div key={s.id} className="px-5 py-3 flex justify-between text-xs">
+                  <div>
+                    <div className="font-bold text-slate-900">{s.productModel} ({s.itemType} x{s.quantity})</div>
+                    <div className="text-slate-500">{s.clientName} · {s.supplyMode} {s.documentNumber ? `· Doc ${s.documentNumber}` : ''}</div>
+                  </div>
+                  <div className="text-slate-400">{new Date(s.shipmentDate).toLocaleDateString('pt-BR')}</div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
     </AppShell>
   );
 }

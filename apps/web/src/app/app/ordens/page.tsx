@@ -39,6 +39,8 @@ export default function OrdensPage() {
   const [areas, setAreas] = useState<OptionItem[]>([]);
   const [tags, setTags] = useState<OptionItem[]>([]);
   const [equipments, setEquipments] = useState<OptionItem[]>([]);
+  const [executors, setExecutors] = useState<OptionItem[]>([]);
+  const [filterStatus, setFilterStatus] = useState('');
   const [viewMode, setViewMode] = useState<'LISTA' | 'CALENDARIO'>('LISTA');
   const [historyModal, setHistoryModal] = useState<{ wo: WorkOrder; history: WorkOrderHistoryEntry[] } | null>(null);
 
@@ -48,6 +50,8 @@ export default function OrdensPage() {
     areaId: '',
     tagId: '',
     equipmentId: '',
+    assignedToUserId: '',
+    teamMembersText: '',
     clientWorkOrderRef: '',
     priority: 'MEDIA',
     activityType: 'INSPECAO',
@@ -60,13 +64,15 @@ export default function OrdensPage() {
   const [saving, setSaving] = useState(false);
 
   const loadOrders = useCallback(async () => {
-    const res = await apiFetch<{ items: WorkOrder[] }>('/api/work-orders');
+    const qs = filterStatus ? `?status=${filterStatus}` : '';
+    const res = await apiFetch<{ items: WorkOrder[] }>(`/api/work-orders${qs}`);
     setOrders(res.items);
-  }, []);
+  }, [filterStatus]);
 
   useEffect(() => {
     loadOrders().catch((e) => setError(e.message));
     apiFetch<{ items: OptionItem[] }>('/api/clients').then((r) => setClients(r.items)).catch(() => {});
+    apiFetch<{ items: OptionItem[] }>('/api/users/executors').then((r) => setExecutors(r.items)).catch(() => {});
   }, [loadOrders]);
 
   useEffect(() => {
@@ -103,6 +109,11 @@ export default function OrdensPage() {
           areaId: form.areaId,
           tagId: form.tagId,
           equipmentId: form.equipmentId || null,
+          assignedToUserId: form.assignedToUserId || null,
+          teamMembers: form.teamMembersText
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
           clientWorkOrderRef: form.clientWorkOrderRef || null,
           priority: form.priority,
           activityType: form.activityType,
@@ -284,6 +295,34 @@ export default function OrdensPage() {
           />
         </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <select
+            value={form.activityType}
+            onChange={(e) => setForm({ ...form, activityType: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          >
+            <option value="INSPECAO">Inspeção</option>
+            <option value="INSTALACAO_RASPADOR">Instalação de Raspador</option>
+            <option value="SUBSTITUICAO_LAMINA">Substituição de Lâminas</option>
+            <option value="TROCA_COMPONENTE">Troca de Componente</option>
+            <option value="REGISTRO_OCORRENCIA">Ocorrência</option>
+          </select>
+          <select
+            value={form.assignedToUserId}
+            onChange={(e) => setForm({ ...form, assignedToUserId: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          >
+            <option value="">Responsável (opcional)</option>
+            {executors.map((ex) => <option key={ex.id} value={ex.id}>{ex.name}</option>)}
+          </select>
+          <input
+            placeholder="Equipe executante (separar por vírgula)"
+            value={form.teamMembersText}
+            onChange={(e) => setForm({ ...form, teamMembersText: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          />
+        </div>
+
         <textarea
           required
           minLength={5}
@@ -325,6 +364,15 @@ export default function OrdensPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold">{wo.status}</span>
+                        {wo.status !== 'CONCLUIDA' && wo.status !== 'CANCELADA' && (
+                          <button
+                            type="button"
+                            onClick={() => updateStatus(wo.id, 'CANCELADA')}
+                            className="text-xs px-2 py-1 rounded bg-red-600 text-white font-semibold cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openHistory(wo.id)}
@@ -342,8 +390,20 @@ export default function OrdensPage() {
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 font-bold text-sm">
-            Ordens de Serviço ({orders.length})
+          <div className="px-5 py-4 border-b border-slate-200 font-bold text-sm flex flex-wrap items-center justify-between gap-2">
+            <span>Ordens de Serviço ({orders.length})</span>
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-normal"
+            >
+              <option value="">Todos os status</option>
+              <option value="ABERTA">Aberta</option>
+              <option value="PROGRAMADA">Programada</option>
+              <option value="EM_EXECUCAO">Em Execução</option>
+              <option value="CONCLUIDA">Concluída</option>
+              <option value="CANCELADA">Cancelada</option>
+            </select>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
@@ -407,6 +467,15 @@ export default function OrdensPage() {
                             className="text-xs px-2 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
                           >
                             Concluir
+                          </button>
+                        )}
+                        {wo.status !== 'CONCLUIDA' && wo.status !== 'CANCELADA' && (
+                          <button
+                            type="button"
+                            onClick={() => updateStatus(wo.id, 'CANCELADA')}
+                            className="text-xs px-2 py-1 rounded bg-red-600 text-white font-semibold cursor-pointer"
+                          >
+                            Cancelar
                           </button>
                         )}
                         <button

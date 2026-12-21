@@ -86,6 +86,40 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     }
   );
 
+  app.patch(
+    '/api/clients/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const body = request.body as {
+        legalName?: string;
+        tradeName?: string;
+        segment?: string | null;
+        contactName?: string | null;
+        contactEmail?: string | null;
+        contactPhone?: string | null;
+        active?: boolean;
+      };
+      const [existing] = await db.select().from(clients).where(eq(clients.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Cliente não encontrado.' });
+      const [updated] = await db
+        .update(clients)
+        .set({
+          legalName: body.legalName ?? existing.legalName,
+          tradeName: body.tradeName ?? existing.tradeName,
+          segment: body.segment !== undefined ? body.segment : existing.segment,
+          contactName: body.contactName !== undefined ? body.contactName : existing.contactName,
+          contactEmail: body.contactEmail !== undefined ? body.contactEmail : existing.contactEmail,
+          contactPhone: body.contactPhone !== undefined ? body.contactPhone : existing.contactPhone,
+          active: body.active !== undefined ? body.active : existing.active,
+          updatedAt: new Date(),
+        })
+        .where(eq(clients.id, id))
+        .returning();
+      return reply.send(updated);
+    }
+  );
+
   app.delete(
     '/api/clients/:id',
     { preHandler: [requirePermission('hierarchy:write')] },
@@ -639,6 +673,102 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
         .returning();
 
       return reply.code(201).send(created);
+    }
+  );
+
+  app.delete(
+    '/api/units/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      await db.delete(operationalUnits).where(eq(operationalUnits.id, id));
+      return reply.send({ deleted: true });
+    }
+  );
+
+  app.delete(
+    '/api/areas/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      await db.delete(areas).where(eq(areas.id, id));
+      return reply.send({ deleted: true });
+    }
+  );
+
+  app.delete(
+    '/api/subareas/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      await db.delete(subareas).where(eq(subareas.id, id));
+      return reply.send({ deleted: true });
+    }
+  );
+
+  app.delete(
+    '/api/tags/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      await db.delete(tags).where(eq(tags.id, id));
+      return reply.send({ deleted: true });
+    }
+  );
+
+  app.patch(
+    '/api/equipments/:id',
+    { preHandler: [requirePermission('equipment:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const body = request.body as Record<string, unknown>;
+      const [existing] = await db.select().from(equipments).where(eq(equipments.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Equipamento não encontrado.' });
+      const [updated] = await db
+        .update(equipments)
+        .set({
+          manufacturer: typeof body.manufacturer === 'string' ? body.manufacturer : existing.manufacturer,
+          model: typeof body.model === 'string' ? body.model : existing.model,
+          serialNumber: body.serialNumber !== undefined ? (body.serialNumber as string | null) : existing.serialNumber,
+          scraperPosition: typeof body.scraperPosition === 'string' ? body.scraperPosition : existing.scraperPosition,
+          bladeModel: body.bladeModel !== undefined ? (body.bladeModel as string | null) : existing.bladeModel,
+          bladeMaterial: body.bladeMaterial !== undefined ? (body.bladeMaterial as string | null) : existing.bladeMaterial,
+          bladeQuantity: typeof body.bladeQuantity === 'number' ? body.bladeQuantity : existing.bladeQuantity,
+          supplyMode: typeof body.supplyMode === 'string' ? body.supplyMode : existing.supplyMode,
+          operationalCondition:
+            typeof body.operationalCondition === 'string'
+              ? body.operationalCondition
+              : existing.operationalCondition,
+          inspectionIntervalDays:
+            typeof body.inspectionIntervalDays === 'number'
+              ? body.inspectionIntervalDays
+              : existing.inspectionIntervalDays,
+          notes: body.notes !== undefined ? (body.notes as string | null) : existing.notes,
+          updatedAt: new Date(),
+        })
+        .where(eq(equipments.id, id))
+        .returning();
+      return reply.send(updated);
+    }
+  );
+
+  app.delete(
+    '/api/equipments/:id',
+    { preHandler: [requirePermission('equipment:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      await db.delete(equipments).where(eq(equipments.id, id));
+      return reply.send({ deleted: true });
+    }
+  );
+
+  app.delete(
+    '/api/components/:id',
+    { preHandler: [requirePermission('equipment:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      await db.delete(components).where(eq(components.id, id));
+      return reply.send({ deleted: true });
     }
   );
 

@@ -254,6 +254,22 @@ export async function registerReportRoutes(app: FastifyInstance, db: AppDatabase
             doc.text(`• ${k}: ${String(v)}`);
           }
         }
+        const formResponses = (activity?.formResponsesJson ?? {}) as Record<string, unknown>;
+        if (Object.keys(formResponses).length > 0) {
+          doc.moveDown(0.3);
+          doc.font('Helvetica-Bold').text('Respostas do Checklist:');
+          doc.font('Helvetica');
+          for (const [k, v] of Object.entries(formResponses)) {
+            const formatted = Array.isArray(v)
+              ? v.join(', ')
+              : typeof v === 'boolean'
+                ? v
+                  ? 'Sim'
+                  : 'Não'
+                : String(v ?? '-');
+            doc.text(`• ${k}: ${formatted}`);
+          }
+        }
 
         sectionHeader('4. OBSERVAÇÕES E RECOMENDAÇÕES TÉCNICAS');
         doc.text(`Observações Técnicas: ${activity?.technicalNotes ?? 'Sem observações adicionais.'}`);
@@ -269,20 +285,45 @@ export async function registerReportRoutes(app: FastifyInstance, db: AppDatabase
               : path.resolve(process.cwd(), 'uploads');
           for (const m of mediaRows) {
             doc.text(`• ${m.fileName}${m.caption ? ` — ${m.caption}` : ''}`);
-            const localFile = path.join(uploadDir, path.basename(m.storagePath));
-            if (m.category === 'PHOTO' && fs.existsSync(localFile)) {
+            if (m.category === 'PHOTO') {
               try {
-                doc.image(localFile, { fit: [240, 160] });
-                doc.moveDown(0.5);
+                if (m.dataBase64) {
+                  const clean = m.dataBase64.replace(/^data:[^;]+;base64,/, '');
+                  doc.image(Buffer.from(clean, 'base64'), { fit: [240, 160] });
+                  doc.moveDown(0.5);
+                } else {
+                  const localFile = path.join(uploadDir, path.basename(m.storagePath));
+                  if (fs.existsSync(localFile)) {
+                    doc.image(localFile, { fit: [240, 160] });
+                    doc.moveDown(0.5);
+                  }
+                }
               } catch {
-                // Skip non-image buffers safely
+                // Skip invalid image buffers safely
               }
             }
           }
         }
 
         sectionHeader('6. ASSINATURA E APROVAÇÃO');
-        doc.text(`Assinatura do Executante: ${activity?.signatureDataUrl ? 'Registrada digitalmente em campo' : 'Não coletada'}`);
+        if (activity?.signatureDataUrl?.startsWith('data:image/')) {
+          doc.text('Assinatura Digital do Executante:');
+          doc.moveDown(0.3);
+          try {
+            const sigBuf = Buffer.from(
+              activity.signatureDataUrl.replace(/^data:[^;]+;base64,/, ''),
+              'base64'
+            );
+            doc.image(sigBuf, { fit: [200, 70] });
+            doc.moveDown(0.5);
+          } catch {
+            doc.text('Assinatura registrada digitalmente em campo.');
+          }
+        } else {
+          doc.text(
+            `Assinatura do Executante: ${activity?.signatureDataUrl ? activity.signatureDataUrl.replace(/^signed:/, '') : 'Não coletada'}`
+          );
+        }
         doc.text(`Status de Aprovação: ${report.approvalStatus}`);
         if (report.validationNotes) {
           doc.text(`Parecer da Validação: ${report.validationNotes}`);

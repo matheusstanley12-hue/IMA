@@ -290,9 +290,11 @@ CREATE TABLE IF NOT EXISTS activity_media (
   category TEXT NOT NULL,
   caption TEXT,
   storage_path TEXT NOT NULL,
+  data_base64 TEXT,
   size_bytes INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE activity_media ADD COLUMN IF NOT EXISTS data_base64 TEXT;
 CREATE INDEX IF NOT EXISTS activity_media_activity_idx ON activity_media(activity_id);
 
 CREATE TABLE IF NOT EXISTS technical_reports (

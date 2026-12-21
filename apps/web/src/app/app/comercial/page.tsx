@@ -18,6 +18,7 @@ interface CommercialIntel {
   };
   topBladeBuyers: Array<{ clientId: string; clientName: string; bladeQuantity: number; revenueBrl: number }>;
   topSellingModels: Array<{ model: string; quantity: number; revenueBrl: number }>;
+  monthlyConsumption: Array<{ month: string; quantity: number; revenueBrl: number }>;
   nearReplacement: Array<{
     equipmentId: string;
     clientName: string;
@@ -25,9 +26,12 @@ interface CommercialIntel {
     bladeModel: string | null;
     bladeQuantity: number;
     remainingConditionPercent: number;
+    operationalCondition: string;
   }>;
   opportunities: Array<{
     id: string;
+    clientName?: string;
+    equipmentModel?: string;
     triggerReason: string;
     recommendedProduct: string;
     recommendedQuantity: number;
@@ -39,6 +43,7 @@ interface CommercialIntel {
 
 interface SaleItem {
   id: string;
+  clientId: string;
   saleDate: string;
   invoiceNumber: string | null;
   itemType: string;
@@ -122,10 +127,12 @@ export default function ComercialPage() {
     }
   };
 
+  const clientName = (id: string) => clients.find((c) => c.id === id)?.tradeName ?? '-';
+
   return (
     <AppShell
       title="Inteligência Comercial"
-      subtitle="Oportunidades vinculadas a evidências técnicas de campo e vendas efetivas separadas de trocas"
+      subtitle="Oportunidades vinculadas a evidências técnicas de campo e vendas efetivas separadas de substituições"
     >
       {msg && (
         <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
@@ -187,12 +194,16 @@ export default function ComercialPage() {
                   data.opportunities.map((o) => (
                     <div key={o.id} className="p-4 flex items-center justify-between gap-3">
                       <div>
+                        <div className="text-xs font-semibold text-[#2B7FFF]">
+                          {o.clientName ?? '-'} · {o.equipmentModel ?? '-'}
+                        </div>
                         <div className="text-sm font-bold text-slate-900">
                           {o.recommendedProduct} (x{o.recommendedQuantity})
                         </div>
                         <div className="text-xs text-slate-600">{o.triggerReason}</div>
                         <div className="text-[11px] text-[#F96302] font-semibold mt-1">
                           Status: {o.status}
+                          {o.remainingConditionPercent !== null ? ` · Remanescente: ${o.remainingConditionPercent}%` : ''}
                         </div>
                       </div>
                       <select
@@ -205,6 +216,7 @@ export default function ComercialPage() {
                         <option value="PROPOSTA_ENVIADA">Proposta Enviada</option>
                         <option value="GANHA">Ganha</option>
                         <option value="PERDIDA">Perdida</option>
+                        <option value="DESCARTADA">Descartada</option>
                       </select>
                     </div>
                   ))
@@ -212,20 +224,99 @@ export default function ComercialPage() {
               </div>
             </div>
 
+            {/* Equipments Near Replacement (<60%) */}
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 font-bold text-sm">
+                Equipamentos Próximos da Substituição (&lt; 60%) ({data.nearReplacement.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {data.nearReplacement.length === 0 ? (
+                  <div className="p-6 text-center text-sm text-slate-400">
+                    Nenhum equipamento abaixo de 60% de condição remanescente no momento.
+                  </div>
+                ) : (
+                  data.nearReplacement.map((n) => (
+                    <div key={n.equipmentId} className="p-4 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900">{n.clientName} — {n.model}</div>
+                        <div className="text-slate-500">
+                          Lâmina: {n.bladeModel ?? 'Padrão'} (x{n.bladeQuantity})
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full font-bold ${
+                          n.remainingConditionPercent < 40
+                            ? 'bg-red-100 text-red-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {n.remainingConditionPercent}% ({n.operationalCondition})
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Top Buyers, Top Selling Models & Monthly Consumption */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
             <div className="bg-white rounded-xl border border-slate-200 p-5">
               <h3 className="text-sm font-bold mb-3">Clientes que Mais Compram Lâminas</h3>
               {data.topBladeBuyers.length === 0 ? (
-                <p className="text-sm text-slate-400">Nenhuma venda de lâmina registrada.</p>
+                <p className="text-xs text-slate-400">Nenhuma venda de lâmina registrada.</p>
               ) : (
                 <div className="space-y-2">
                   {data.topBladeBuyers.map((b) => (
                     <div
                       key={b.clientId}
-                      className="flex justify-between items-center p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-sm"
+                      className="flex justify-between items-center p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
                     >
                       <span className="font-semibold">{b.clientName}</span>
                       <span>
                         {b.bladeQuantity} un. — R$ {b.revenueBrl.toLocaleString('pt-BR')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 p-5">
+              <h3 className="text-sm font-bold mb-3">Modelos com Maior Volume de Vendas</h3>
+              {data.topSellingModels.length === 0 ? (
+                <p className="text-xs text-slate-400">Nenhuma venda registrada.</p>
+              ) : (
+                <div className="space-y-2">
+                  {data.topSellingModels.map((m) => (
+                    <div
+                      key={m.model}
+                      className="flex justify-between items-center p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    >
+                      <span className="font-semibold">{m.model}</span>
+                      <span>
+                        {m.quantity} un. — R$ {m.revenueBrl.toLocaleString('pt-BR')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 p-5">
+              <h3 className="text-sm font-bold mb-3">Consumo / Vendas Mensais</h3>
+              {data.monthlyConsumption.length === 0 ? (
+                <p className="text-xs text-slate-400">Sem histórico mensal de vendas ainda.</p>
+              ) : (
+                <div className="space-y-2">
+                  {data.monthlyConsumption.map((mc) => (
+                    <div
+                      key={mc.month}
+                      className="flex justify-between items-center p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    >
+                      <span className="font-mono font-bold">{mc.month}</span>
+                      <span>
+                        {mc.quantity} itens — R$ {mc.revenueBrl.toLocaleString('pt-BR')}
                       </span>
                     </div>
                   ))}
@@ -308,6 +399,7 @@ export default function ComercialPage() {
             <thead className="bg-slate-50 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-2.5">Data</th>
+                <th className="px-4 py-2.5">Cliente</th>
                 <th className="px-4 py-2.5">NF</th>
                 <th className="px-4 py-2.5">Tipo</th>
                 <th className="px-4 py-2.5">Produto</th>
@@ -318,7 +410,7 @@ export default function ComercialPage() {
             <tbody className="divide-y divide-slate-100">
               {sales.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-400">
                     Nenhuma venda comercial lançada ainda.
                   </td>
                 </tr>
@@ -326,6 +418,7 @@ export default function ComercialPage() {
                 sales.map((s) => (
                   <tr key={s.id}>
                     <td className="px-4 py-2.5">{new Date(s.saleDate).toLocaleDateString('pt-BR')}</td>
+                    <td className="px-4 py-2.5 font-medium">{clientName(s.clientId)}</td>
                     <td className="px-4 py-2.5 font-mono">{s.invoiceNumber ?? '-'}</td>
                     <td className="px-4 py-2.5">{s.itemType}</td>
                     <td className="px-4 py-2.5 font-medium">{s.productModel}</td>

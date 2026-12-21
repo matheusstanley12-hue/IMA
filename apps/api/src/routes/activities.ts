@@ -166,6 +166,7 @@ async function processSingleActivity(
         category: m.category,
         caption: m.caption ?? null,
         storagePath,
+        dataBase64: m.category === 'PHOTO' && m.dataBase64 ? m.dataBase64 : null,
         sizeBytes,
       });
     }
@@ -474,6 +475,33 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
           : await db.select().from(fieldActivities).orderBy(desc(fieldActivities.startedAt));
 
       return { items };
+    }
+  );
+
+  app.get(
+    '/api/activities/:id',
+    { preHandler: [requirePermission('activities:read')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const [activity] = await db
+        .select()
+        .from(fieldActivities)
+        .where(eq(fieldActivities.id, id));
+      if (!activity) return reply.code(404).send({ error: 'Atividade não encontrada.' });
+
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, activity.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
+      if (request.user.role === 'INSPECTOR' && activity.executorUserId !== request.user.id) {
+        return reply.code(403).send({ error: 'Acesso restrito aos próprios registros.' });
+      }
+
+      const [media, [report]] = await Promise.all([
+        db.select().from(activityMedia).where(eq(activityMedia.activityId, id)),
+        db.select().from(technicalReports).where(eq(technicalReports.activityId, id)),
+      ]);
+      return { activity, media, report: report ?? null };
     }
   );
 

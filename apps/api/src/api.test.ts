@@ -438,14 +438,42 @@ test('Proflux API full end-to-end industrial workflow, security, and regression 
     });
     assert.equal(goodShipRes.statusCode, 201);
 
-    // Verify all analytics endpoints respond 200 cleanly
+    // Verify all analytics & new detail/CRUD endpoints respond 200 cleanly
     assert.equal((await app.inject({ method: 'GET', url: '/api/dashboard/operational', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'GET', url: '/api/reliability/overview', headers: adminHeaders })).statusCode, 200);
-    assert.equal((await app.inject({ method: 'GET', url: '/api/installed-base/overview', headers: adminHeaders })).statusCode, 200);
+    const installedRes = await app.inject({ method: 'GET', url: '/api/installed-base/overview', headers: adminHeaders });
+    assert.equal(installedRes.statusCode, 200);
+    assert.ok(Array.isArray(installedRes.json().byUnit));
+    assert.equal((await app.inject({ method: 'GET', url: '/api/installed-base/shipments', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'GET', url: '/api/commercial/intelligence', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'POST', url: '/api/alerts/evaluate', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'GET', url: '/api/field/offline-bundle', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'GET', url: '/api/audit-logs', headers: adminHeaders })).statusCode, 200);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/users/executors', headers: adminHeaders })).statusCode, 200);
+
+    const actId = sync1.json().results[0].activity.id as string;
+    const actDetailRes = await app.inject({ method: 'GET', url: `/api/activities/${actId}`, headers: adminHeaders });
+    assert.equal(actDetailRes.statusCode, 200);
+    assert.equal(actDetailRes.json().activity.id, actId);
+
+    const eqPatchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/equipments/${eqA.id}`,
+      headers: adminHeaders,
+      payload: { notes: 'Equipamento verificado em teste automatizado.' },
+    });
+    assert.equal(eqPatchRes.statusCode, 200);
+    assert.equal(eqPatchRes.json().notes, 'Equipamento verificado em teste automatizado.');
+
+    const inspectorId = inspectorLogin.json().user.id as string;
+    const scopeRes = await app.inject({
+      method: 'PUT',
+      url: `/api/users/${inspectorId}/scopes`,
+      headers: adminHeaders,
+      payload: { scopes: [{ clientId: clientA.id, unitId: unitA.id }] },
+    });
+    assert.equal(scopeRes.statusCode, 200);
+    assert.equal(scopeRes.json().scopes.length, 1);
 
     // 9. Report approval workflow: Supervisor can APROVAR but NOT PUBLICAR (403); Admin can PUBLICAR (200)
     assert.equal(

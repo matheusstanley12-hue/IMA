@@ -210,6 +210,8 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
         };
       }
 
+      const eqMap = new Map(eqList.map((e) => [e.id, `${e.manufacturer} ${e.model}`]));
+
       return {
         kpis: {
           totalRevenueBrl: Number(sales.reduce((s, x) => s + x.totalPriceBrl, 0).toFixed(2)),
@@ -224,7 +226,11 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
         topSellingModels: [...topModels.values()].sort((a, b) => b.quantity - a.quantity),
         monthlyConsumption: [...monthlySales.values()].sort((a, b) => a.month.localeCompare(b.month)),
         nearReplacement,
-        opportunities: opps,
+        opportunities: opps.map((o) => ({
+          ...o,
+          clientName: clientMap.get(o.clientId) ?? '-',
+          equipmentModel: eqMap.get(o.equipmentId) ?? '-',
+        })),
       };
     }
   );

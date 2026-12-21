@@ -1,16 +1,53 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Eye, Trash2, Upload, X } from 'lucide-react';
-import { BRAZILIAN_STATES, SCRAPER_POSITIONS, SUPPLY_MODES } from '@proflux/shared';
+import { Download, Eye, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import {
+  BRAZILIAN_STATES,
+  OPERATIONAL_CONDITIONS,
+  SCRAPER_POSITIONS,
+  SUPPLY_MODES,
+} from '@proflux/shared';
 import { AppShell } from '@/components/AppShell';
 import { apiFetch, downloadProtectedFile } from '@/lib/api';
 
-interface Client { id: string; legalName: string; tradeName: string; cnpj: string; segment: string | null; }
-interface Unit { id: string; clientId: string; name: string; code: string; city: string; state: string; }
-interface Area { id: string; unitId: string; name: string; code: string; }
-interface Subarea { id: string; areaId: string; parentSubareaId: string | null; name: string; code: string; level: number; }
-interface Tag { id: string; unitId: string; areaId: string; code: string; name: string; conveyorName: string; }
+interface Client {
+  id: string;
+  legalName: string;
+  tradeName: string;
+  cnpj: string;
+  segment: string | null;
+}
+interface Unit {
+  id: string;
+  clientId: string;
+  name: string;
+  code: string;
+  city: string;
+  state: string;
+}
+interface Area {
+  id: string;
+  unitId: string;
+  name: string;
+  code: string;
+}
+interface Subarea {
+  id: string;
+  areaId: string;
+  parentSubareaId: string | null;
+  name: string;
+  code: string;
+  level: number;
+}
+interface Tag {
+  id: string;
+  unitId: string;
+  areaId: string;
+  code: string;
+  name: string;
+  conveyorName: string;
+}
 interface Equipment {
   id: string;
   tagId: string;
@@ -25,6 +62,8 @@ interface Equipment {
   supplyMode: string;
   operationalCondition: string;
   currentRemainingPercent: number | null;
+  inspectionIntervalDays?: number;
+  notes?: string | null;
 }
 interface EquipmentHistory {
   equipment: Equipment;
@@ -34,6 +73,7 @@ interface EquipmentHistory {
     componentType: string;
     model: string;
     material: string | null;
+    quantity: number;
     cycleNumber: number;
     status: string;
     installedAt: string;
@@ -44,7 +84,13 @@ interface EquipmentHistory {
   }>;
   histories: {
     installations: Array<{ id: string; startedAt: string; technicalNotes: string | null }>;
-    inspections: Array<{ id: string; startedAt: string; remainingConditionPercent: number | null; technicalNotes: string | null }>;
+    inspections: Array<{
+      id: string;
+      startedAt: string;
+      remainingConditionPercent: number | null;
+      technicalNotes: string | null;
+      recommendations: string | null;
+    }>;
     replacements: Array<{ id: string; startedAt: string; technicalNotes: string | null }>;
     occurrences: Array<{ id: string; startedAt: string; technicalNotes: string | null }>;
   };
@@ -69,8 +115,39 @@ export default function CadastrosPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [historyModal, setHistoryModal] = useState<EquipmentHistory | null>(null);
+  const [historyTab, setHistoryTab] = useState<'componentes' | 'inspecoes' | 'substituicoes' | 'instalacoes' | 'ocorrencias'>('componentes');
 
-  // Forms
+  // Add component inside Ficha Técnica modal
+  const [compForm, setCompForm] = useState({
+    componentType: 'LAMINA',
+    manufacturer: 'IMA',
+    model: '',
+    material: 'Poliuretano 90A',
+    quantity: '1',
+    expectedLifeHours: '1200',
+  });
+
+  // Edit Equipment modal
+  const [editEq, setEditEq] = useState<Equipment | null>(null);
+  const [editEqForm, setEditEqForm] = useState({
+    manufacturer: '',
+    model: '',
+    serialNumber: '',
+    scraperPosition: 'PRIMARIO',
+    bladeModel: '',
+    bladeMaterial: '',
+    bladeQuantity: '1',
+    supplyMode: 'VENDA',
+    operationalCondition: 'NORMAL',
+    inspectionIntervalDays: '30',
+    notes: '',
+  });
+
+  // Edit Client modal
+  const [editClient, setEditClient] = useState<Client | null>(null);
+  const [editClientForm, setEditClientForm] = useState({ legalName: '', tradeName: '', segment: '' });
+
+  // Creation Forms
   const [clientForm, setClientForm] = useState({ legalName: '', tradeName: '', cnpj: '', segment: '' });
   const [unitForm, setUnitForm] = useState({ name: '', code: '', city: '', state: 'MG' });
   const [areaForm, setAreaForm] = useState({ name: '', code: '' });
@@ -85,7 +162,7 @@ export default function CadastrosPage() {
     dailyOperatingHours: '18',
   });
   const [eqForm, setEqForm] = useState({
-    manufacturer: 'Proflux',
+    manufacturer: 'IMA',
     model: '',
     serialNumber: '',
     equipmentType: 'Raspador',
@@ -196,6 +273,38 @@ export default function CadastrosPage() {
     }
   };
 
+  const openEditClientModal = (c: Client) => {
+    setEditClient(c);
+    setEditClientForm({
+      legalName: c.legalName,
+      tradeName: c.tradeName,
+      segment: c.segment ?? '',
+    });
+  };
+
+  const handleSaveClientEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editClient) return;
+    setBusy('editClient');
+    try {
+      await apiFetch(`/api/clients/${editClient.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          legalName: editClientForm.legalName,
+          tradeName: editClientForm.tradeName,
+          segment: editClientForm.segment || null,
+        }),
+      });
+      setEditClient(null);
+      await refreshBase();
+      notify('Dados do cliente atualizados com sucesso.');
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao atualizar cliente.', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleDeleteClient = async (client: Client) => {
     if (!window.confirm(`Deseja remover o cliente "${client.tradeName}" e toda sua hierarquia?`)) return;
     try {
@@ -229,6 +338,20 @@ export default function CadastrosPage() {
     }
   };
 
+  const handleDeleteUnit = async (u: Unit) => {
+    if (!window.confirm(`Remover unidade "${u.name}" e todos os seus ativos?`)) return;
+    try {
+      await apiFetch(`/api/units/${u.id}`, { method: 'DELETE' });
+      if (selectedUnit === u.id) setSelectedUnit('');
+      const res = await apiFetch<{ items: Unit[] }>(`/api/units?clientId=${selectedClient}`);
+      setUnits(res.items);
+      await refreshBase();
+      notify(`Unidade "${u.name}" removida.`);
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao remover unidade.', true);
+    }
+  };
+
   const handleCreateArea = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUnit) return notify('Selecione uma unidade operacional primeiro.', true);
@@ -247,6 +370,20 @@ export default function CadastrosPage() {
       notify(ex instanceof Error ? ex.message : 'Erro ao cadastrar área.', true);
     } finally {
       setBusy(null);
+    }
+  };
+
+  const handleDeleteArea = async (a: Area) => {
+    if (!window.confirm(`Remover área "${a.name}" e suas subáreas/TAGs?`)) return;
+    try {
+      await apiFetch(`/api/areas/${a.id}`, { method: 'DELETE' });
+      if (selectedArea === a.id) setSelectedArea('');
+      const res = await apiFetch<{ items: Area[] }>(`/api/areas?unitId=${selectedUnit}`);
+      setAreas(res.items);
+      await refreshBase();
+      notify(`Área "${a.name}" removida.`);
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao remover área.', true);
     }
   };
 
@@ -273,6 +410,19 @@ export default function CadastrosPage() {
       notify(ex instanceof Error ? ex.message : 'Erro ao cadastrar subárea.', true);
     } finally {
       setBusy(null);
+    }
+  };
+
+  const handleDeleteSubarea = async (s: Subarea) => {
+    if (!window.confirm(`Remover subárea "${s.name}"?`)) return;
+    try {
+      await apiFetch(`/api/subareas/${s.id}`, { method: 'DELETE' });
+      if (selectedSubarea === s.id) setSelectedSubarea('');
+      const res = await apiFetch<{ items: Subarea[] }>(`/api/subareas?areaId=${selectedArea}`);
+      setSubareas(res.items);
+      notify(`Subárea "${s.name}" removida.`);
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao remover subárea.', true);
     }
   };
 
@@ -316,6 +466,20 @@ export default function CadastrosPage() {
     }
   };
 
+  const handleDeleteTag = async (t: Tag) => {
+    if (!window.confirm(`Remover TAG "${t.code}" e todos os equipamentos vinculados?`)) return;
+    try {
+      await apiFetch(`/api/tags/${t.id}`, { method: 'DELETE' });
+      if (selectedTag === t.id) setSelectedTag('');
+      const res = await apiFetch<{ items: Tag[] }>(`/api/tags?areaId=${selectedArea}`);
+      setTags(res.items);
+      await refreshBase();
+      notify(`TAG "${t.code}" removida.`);
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao remover TAG.', true);
+    }
+  };
+
   const handleCreateEquipment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTag) return notify('Selecione uma TAG primeiro.', true);
@@ -353,12 +517,120 @@ export default function CadastrosPage() {
     }
   };
 
+  const openEditEquipment = (eq: Equipment) => {
+    setEditEq(eq);
+    setEditEqForm({
+      manufacturer: eq.manufacturer,
+      model: eq.model,
+      serialNumber: eq.serialNumber ?? '',
+      scraperPosition: eq.scraperPosition ?? 'PRIMARIO',
+      bladeModel: eq.bladeModel ?? '',
+      bladeMaterial: eq.bladeMaterial ?? '',
+      bladeQuantity: String(eq.bladeQuantity ?? 1),
+      supplyMode: eq.supplyMode,
+      operationalCondition: eq.operationalCondition,
+      inspectionIntervalDays: String(eq.inspectionIntervalDays ?? 30),
+      notes: eq.notes ?? '',
+    });
+  };
+
+  const handleSaveEquipmentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editEq) return;
+    setBusy('editEq');
+    try {
+      await apiFetch(`/api/equipments/${editEq.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          manufacturer: editEqForm.manufacturer,
+          model: editEqForm.model,
+          serialNumber: editEqForm.serialNumber || null,
+          scraperPosition: editEqForm.scraperPosition,
+          bladeModel: editEqForm.bladeModel || null,
+          bladeMaterial: editEqForm.bladeMaterial || null,
+          bladeQuantity: Number(editEqForm.bladeQuantity) || 1,
+          supplyMode: editEqForm.supplyMode,
+          operationalCondition: editEqForm.operationalCondition,
+          inspectionIntervalDays: Number(editEqForm.inspectionIntervalDays) || 30,
+          notes: editEqForm.notes || null,
+        }),
+      });
+      setEditEq(null);
+      await refreshBase();
+      if (selectedTag) {
+        const tagEqs = await apiFetch<{ items: Equipment[] }>(`/api/equipments?tagId=${selectedTag}`);
+        setEquipments(tagEqs.items);
+      }
+      notify('Cadastro técnico do equipamento atualizado com sucesso.');
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao atualizar equipamento.', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeleteEquipment = async (eq: Equipment) => {
+    if (!window.confirm(`Remover equipamento "${eq.manufacturer} ${eq.model}" e seus históricos?`)) return;
+    try {
+      await apiFetch(`/api/equipments/${eq.id}`, { method: 'DELETE' });
+      await refreshBase();
+      if (selectedTag) {
+        const tagEqs = await apiFetch<{ items: Equipment[] }>(`/api/equipments?tagId=${selectedTag}`);
+        setEquipments(tagEqs.items);
+      }
+      notify(`Equipamento "${eq.model}" removido.`);
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao remover equipamento.', true);
+    }
+  };
+
   const openHistory = async (equipmentId: string) => {
     try {
       const h = await apiFetch<EquipmentHistory>(`/api/equipments/${equipmentId}/history`);
+      setHistoryTab('componentes');
       setHistoryModal(h);
     } catch (ex) {
       notify(ex instanceof Error ? ex.message : 'Erro ao abrir histórico técnico.', true);
+    }
+  };
+
+  const handleAddComponent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!historyModal) return;
+    setBusy('component');
+    try {
+      await apiFetch('/api/components', {
+        method: 'POST',
+        body: JSON.stringify({
+          equipmentId: historyModal.equipment.id,
+          componentType: compForm.componentType,
+          manufacturer: compForm.manufacturer || null,
+          model: compForm.model,
+          material: compForm.material || null,
+          quantity: Number(compForm.quantity) || 1,
+          installedAt: new Date().toISOString(),
+          expectedLifeHours: Number(compForm.expectedLifeHours) || null,
+          remainingConditionPercent: 100,
+        }),
+      });
+      setCompForm({ ...compForm, model: '' });
+      await openHistory(historyModal.equipment.id);
+      notify('Componente associado registrado no equipamento.');
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao adicionar componente.', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeleteComponent = async (componentId: string) => {
+    if (!historyModal || !window.confirm('Remover este registro de componente?')) return;
+    try {
+      await apiFetch(`/api/components/${componentId}`, { method: 'DELETE' });
+      await openHistory(historyModal.equipment.id);
+      notify('Componente removido.');
+    } catch (ex) {
+      notify(ex instanceof Error ? ex.message : 'Erro ao remover componente.', true);
     }
   };
 
@@ -390,7 +662,7 @@ export default function CadastrosPage() {
 
   const handleDownloadTemplate = async () => {
     try {
-      await downloadProtectedFile('/api/hierarchy/import-template', 'proflux_modelo_importacao.xlsx');
+      await downloadProtectedFile('/api/hierarchy/import-template', 'ima_modelo_importacao.xlsx');
       notify('Planilha modelo baixada com sucesso.');
     } catch (ex) {
       notify(ex instanceof Error ? ex.message : 'Erro ao baixar modelo Excel.', true);
@@ -402,7 +674,7 @@ export default function CadastrosPage() {
   return (
     <AppShell
       title="Cadastro Hierárquico & Ativos Técnicos"
-      subtitle="Cliente → Unidade → Área → Subárea → TAG / Transportador → Equipamentos (validação estrita em cascata)"
+      subtitle="Cliente → Unidade → Área → Subárea → TAG / Transportador → Equipamentos & Componentes (validação estrita em cascata)"
     >
       {/* Excel Import Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -512,6 +784,70 @@ export default function CadastrosPage() {
           </select>
         </div>
       </div>
+
+      {/* Quick Hierarchy Management Pills when items exist in current selection */}
+      {(units.length > 0 || areas.length > 0 || subareas.length > 0 || tags.length > 0) && (
+        <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          <div>
+            <div className="font-bold text-slate-700 mb-2">Unidades do Cliente ({units.length})</div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {units.map((u) => (
+                <div key={u.id} className="flex items-center justify-between gap-1 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                  <button type="button" onClick={() => setSelectedUnit(u.id)} className="truncate text-left hover:underline cursor-pointer">
+                    {u.code} · {u.name}
+                  </button>
+                  <button type="button" onClick={() => handleDeleteUnit(u)} title="Remover unidade" className="text-slate-400 hover:text-red-600 cursor-pointer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="font-bold text-slate-700 mb-2">Áreas da Unidade ({areas.length})</div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {areas.map((a) => (
+                <div key={a.id} className="flex items-center justify-between gap-1 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                  <button type="button" onClick={() => setSelectedArea(a.id)} className="truncate text-left hover:underline cursor-pointer">
+                    {a.code} · {a.name}
+                  </button>
+                  <button type="button" onClick={() => handleDeleteArea(a)} title="Remover área" className="text-slate-400 hover:text-red-600 cursor-pointer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="font-bold text-slate-700 mb-2">Subáreas ({subareas.length})</div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {subareas.map((s) => (
+                <div key={s.id} className="flex items-center justify-between gap-1 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                  <span className="truncate">N{s.level} · {s.code} · {s.name}</span>
+                  <button type="button" onClick={() => handleDeleteSubarea(s)} title="Remover subárea" className="text-slate-400 hover:text-red-600 cursor-pointer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="font-bold text-slate-700 mb-2">TAGs da Área ({tags.length})</div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {tags.map((t) => (
+                <div key={t.id} className="flex items-center justify-between gap-1 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                  <button type="button" onClick={() => setSelectedTag(t.id)} className="truncate text-left hover:underline cursor-pointer">
+                    {t.code} · {t.conveyorName}
+                  </button>
+                  <button type="button" onClick={() => handleDeleteTag(t)} title="Remover TAG" className="text-slate-400 hover:text-red-600 cursor-pointer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Creation Forms Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
@@ -715,6 +1051,23 @@ export default function CadastrosPage() {
                 onChange={(e) => setTagForm({ ...tagForm, transportedMaterial: e.target.value })}
                 className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100"
               />
+              <input
+                type="number"
+                disabled={!selectedArea}
+                placeholder="Largura Correia (mm)"
+                value={tagForm.beltWidthMm}
+                onChange={(e) => setTagForm({ ...tagForm, beltWidthMm: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100"
+              />
+              <input
+                type="number"
+                step="0.1"
+                disabled={!selectedArea}
+                placeholder="Velocidade (m/s)"
+                value={tagForm.beltSpeedMs}
+                onChange={(e) => setTagForm({ ...tagForm, beltSpeedMs: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100"
+              />
             </div>
             <button
               type="submit"
@@ -744,9 +1097,16 @@ export default function CadastrosPage() {
               <input
                 required
                 disabled={!selectedTag}
-                placeholder="Modelo (ex: PFX-HD-1200) *"
+                placeholder="Modelo (ex: IMA-HD-1200) *"
                 value={eqForm.model}
                 onChange={(e) => setEqForm({ ...eqForm, model: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100"
+              />
+              <input
+                disabled={!selectedTag}
+                placeholder="Número de Série"
+                value={eqForm.serialNumber}
+                onChange={(e) => setEqForm({ ...eqForm, serialNumber: e.target.value })}
                 className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100"
               />
               <select
@@ -794,7 +1154,7 @@ export default function CadastrosPage() {
                 placeholder="Vida Útil Ref. (horas)"
                 value={eqForm.expectedBladeLifeHours}
                 onChange={(e) => setEqForm({ ...eqForm, expectedBladeLifeHours: e.target.value })}
-                className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100"
+                className="px-3 py-2 rounded-lg border border-slate-300 text-sm disabled:bg-slate-100 col-span-2"
               />
             </div>
             <button
@@ -828,14 +1188,24 @@ export default function CadastrosPage() {
                       <div className="font-bold text-slate-900">{c.tradeName}</div>
                       <div className="text-slate-500">CNPJ: {c.cnpj} {c.segment ? `· ${c.segment}` : ''}</div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteClient(c)}
-                      title="Remover cliente"
-                      className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditClientModal(c)}
+                        title="Editar cliente"
+                        className="p-1.5 text-slate-400 hover:text-[#2B7FFF] cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteClient(c)}
+                        title="Remover cliente"
+                        className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -863,7 +1233,7 @@ export default function CadastrosPage() {
                 <th className="px-4 py-3">Modalidade</th>
                 <th className="px-4 py-3">Condição</th>
                 <th className="px-4 py-3">Remanescente</th>
-                <th className="px-4 py-3">Histórico</th>
+                <th className="px-4 py-3">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -876,21 +1246,42 @@ export default function CadastrosPage() {
               ) : (
                 visibleEquipments.map((eq) => (
                   <tr key={eq.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium">{eq.manufacturer} {eq.model}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium">{eq.manufacturer} {eq.model}</div>
+                      {eq.serialNumber && <div className="text-[11px] text-slate-400">S/N: {eq.serialNumber}</div>}
+                    </td>
                     <td className="px-4 py-3">{eq.scraperPosition ?? '-'}</td>
                     <td className="px-4 py-3">{eq.bladeModel ?? '-'} ({eq.bladeQuantity})</td>
                     <td className="px-4 py-3">{eq.supplyMode}</td>
                     <td className="px-4 py-3">{eq.operationalCondition}</td>
                     <td className="px-4 py-3 font-bold">{eq.currentRemainingPercent ?? '-'}%</td>
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => openHistory(eq.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#04132B] text-white text-xs font-semibold hover:bg-[#0A2246] cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        Ficha Técnica
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openHistory(eq.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#04132B] text-white text-xs font-semibold hover:bg-[#0A2246] cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Ficha Técnica
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditEquipment(eq)}
+                          title="Editar equipamento"
+                          className="p-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEquipment(eq)}
+                          title="Remover equipamento"
+                          className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -900,17 +1291,167 @@ export default function CadastrosPage() {
         </div>
       </div>
 
-      {/* Equipment History Modal */}
+      {/* Edit Client Modal */}
+      {editClient && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveClientEdit}
+            className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="px-6 py-4 bg-[#04132B] text-white flex items-center justify-between">
+              <h3 className="font-bold text-sm">Editar Cliente ({editClient.cnpj})</h3>
+              <button type="button" onClick={() => setEditClient(null)} className="text-slate-300 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <input
+                required
+                placeholder="Razão Social"
+                value={editClientForm.legalName}
+                onChange={(e) => setEditClientForm({ ...editClientForm, legalName: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+              <input
+                required
+                placeholder="Nome Fantasia"
+                value={editClientForm.tradeName}
+                onChange={(e) => setEditClientForm({ ...editClientForm, tradeName: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+              <input
+                placeholder="Segmento"
+                value={editClientForm.segment}
+                onChange={(e) => setEditClientForm({ ...editClientForm, segment: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditClient(null)} className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">
+                  Cancelar
+                </button>
+                <button type="submit" disabled={busy === 'editClient'} className="px-4 py-2 rounded-lg bg-[#F96302] text-white text-xs font-bold cursor-pointer">
+                  {busy === 'editClient' ? 'Salvando...' : 'Salvar Alterações'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Equipment Modal */}
+      {editEq && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEquipmentEdit}
+            className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200"
+          >
+            <div className="px-6 py-4 bg-[#04132B] text-white flex items-center justify-between sticky top-0">
+              <h3 className="font-bold text-sm">Editar Cadastro Técnico do Equipamento</h3>
+              <button type="button" onClick={() => setEditEq(null)} className="text-slate-300 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 grid grid-cols-2 gap-3 text-sm">
+              <input
+                required
+                placeholder="Fabricante"
+                value={editEqForm.manufacturer}
+                onChange={(e) => setEditEqForm({ ...editEqForm, manufacturer: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <input
+                required
+                placeholder="Modelo"
+                value={editEqForm.model}
+                onChange={(e) => setEditEqForm({ ...editEqForm, model: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <input
+                placeholder="Número de Série"
+                value={editEqForm.serialNumber}
+                onChange={(e) => setEditEqForm({ ...editEqForm, serialNumber: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <select
+                value={editEqForm.scraperPosition}
+                onChange={(e) => setEditEqForm({ ...editEqForm, scraperPosition: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              >
+                {SCRAPER_POSITIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+              <input
+                placeholder="Modelo da Lâmina"
+                value={editEqForm.bladeModel}
+                onChange={(e) => setEditEqForm({ ...editEqForm, bladeModel: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <input
+                placeholder="Material da Lâmina"
+                value={editEqForm.bladeMaterial}
+                onChange={(e) => setEditEqForm({ ...editEqForm, bladeMaterial: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <input
+                type="number"
+                min={1}
+                placeholder="Qtd. Lâminas"
+                value={editEqForm.bladeQuantity}
+                onChange={(e) => setEditEqForm({ ...editEqForm, bladeQuantity: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <select
+                value={editEqForm.supplyMode}
+                onChange={(e) => setEditEqForm({ ...editEqForm, supplyMode: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              >
+                {SUPPLY_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+              <select
+                value={editEqForm.operationalCondition}
+                onChange={(e) => setEditEqForm({ ...editEqForm, operationalCondition: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              >
+                {OPERATIONAL_CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <input
+                type="number"
+                min={1}
+                placeholder="Intervalo Inspeção (dias)"
+                value={editEqForm.inspectionIntervalDays}
+                onChange={(e) => setEditEqForm({ ...editEqForm, inspectionIntervalDays: e.target.value })}
+                className="px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <textarea
+                rows={2}
+                placeholder="Observações técnicas..."
+                value={editEqForm.notes}
+                onChange={(e) => setEditEqForm({ ...editEqForm, notes: e.target.value })}
+                className="col-span-2 px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <div className="col-span-2 flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditEq(null)} className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">
+                  Cancelar
+                </button>
+                <button type="submit" disabled={busy === 'editEq'} className="px-4 py-2 rounded-lg bg-[#F96302] text-white text-xs font-bold cursor-pointer">
+                  {busy === 'editEq' ? 'Salvando...' : 'Salvar Equipamento'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Equipment Technical Sheet & Full History Modal */}
       {historyModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl border border-slate-200">
-            <div className="px-6 py-4 bg-[#04132B] text-white flex items-center justify-between sticky top-0">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[88vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="px-6 py-4 bg-[#04132B] text-white flex items-center justify-between sticky top-0 z-10">
               <div>
                 <h3 className="font-bold text-base">
                   {historyModal.equipment.manufacturer} {historyModal.equipment.model}
                 </h3>
                 <p className="text-xs text-slate-300">
-                  TAG: {historyModal.tag?.code ?? '-'} · Condição: {historyModal.equipment.operationalCondition} ({historyModal.equipment.currentRemainingPercent}%)
+                  TAG: {historyModal.tag?.code ?? '-'} ({historyModal.tag?.conveyorName ?? '-'}) · Condição: {historyModal.equipment.operationalCondition} ({historyModal.equipment.currentRemainingPercent ?? '-'}%) · {historyModal.equipment.supplyMode}
                 </p>
               </div>
               <button
@@ -921,54 +1462,202 @@ export default function CadastrosPage() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Modal Tabs */}
+            <div className="px-6 pt-4 border-b border-slate-200 flex flex-wrap gap-2 text-xs font-semibold">
+              {[
+                { id: 'componentes' as const, label: `Componentes (${historyModal.components.length})` },
+                { id: 'inspecoes' as const, label: `Inspeções (${historyModal.histories.inspections.length})` },
+                { id: 'substituicoes' as const, label: `Substituições (${historyModal.histories.replacements.length})` },
+                { id: 'instalacoes' as const, label: `Instalações (${historyModal.histories.installations.length})` },
+                { id: 'ocorrencias' as const, label: `Ocorrências (${historyModal.histories.occurrences.length})` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setHistoryTab(t.id)}
+                  className={`px-3 py-2 border-b-2 transition cursor-pointer ${
+                    historyTab === t.id
+                      ? 'border-[#F96302] text-[#04132B]'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
             <div className="p-6 space-y-5 text-sm">
-              <div>
-                <h4 className="font-bold text-xs uppercase text-slate-500 mb-2">
-                  Ciclos de Componentes / Lâminas ({historyModal.components.length})
-                </h4>
-                {historyModal.components.length === 0 ? (
-                  <p className="text-xs text-slate-400">Nenhum componente registrado.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {historyModal.components.map((c) => (
-                      <div key={c.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs flex justify-between">
-                        <div>
-                          <div className="font-bold">Ciclo #{c.cycleNumber} — {c.model} ({c.componentType})</div>
-                          <div className="text-slate-500">
-                            Instalado: {new Date(c.installedAt).toLocaleDateString('pt-BR')}
-                            {c.removedAt ? ` · Retirado: ${new Date(c.removedAt).toLocaleDateString('pt-BR')}` : ''}
+              {historyTab === 'componentes' && (
+                <>
+                  {/* Add Component Inline Form */}
+                  <form onSubmit={handleAddComponent} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="text-xs font-bold text-slate-800 flex items-center gap-1">
+                      <Plus className="w-3.5 h-3.5 text-[#F96302]" />
+                      Associar Novo Componente ao Equipamento
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+                      <select
+                        value={compForm.componentType}
+                        onChange={(e) => setCompForm({ ...compForm, componentType: e.target.value })}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      >
+                        <option value="LAMINA">Lâmina</option>
+                        <option value="TENSIONADOR">Tensionador</option>
+                        <option value="EIXO">Eixo / Barra Suporte</option>
+                        <option value="BASE_FIXACAO">Base de Fixação</option>
+                        <option value="AMORTECEDOR">Amortecedor / Coxim</option>
+                        <option value="OUTRO">Outro Componente</option>
+                      </select>
+                      <input
+                        required
+                        placeholder="Modelo *"
+                        value={compForm.model}
+                        onChange={(e) => setCompForm({ ...compForm, model: e.target.value })}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <input
+                        placeholder="Material (ex: PU 90A / Tungstênio)"
+                        value={compForm.material}
+                        onChange={(e) => setCompForm({ ...compForm, material: e.target.value })}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <input
+                        placeholder="Fabricante"
+                        value={compForm.manufacturer}
+                        onChange={(e) => setCompForm({ ...compForm, manufacturer: e.target.value })}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="Quantidade"
+                        value={compForm.quantity}
+                        onChange={(e) => setCompForm({ ...compForm, quantity: e.target.value })}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="Vida Útil Ref. (h)"
+                        value={compForm.expectedLifeHours}
+                        onChange={(e) => setCompForm({ ...compForm, expectedLifeHours: e.target.value })}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busy === 'component'}
+                      className="px-3 py-1.5 rounded-lg bg-[#04132B] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {busy === 'component' ? 'Adicionando...' : 'Adicionar Componente'}
+                    </button>
+                  </form>
+
+                  {historyModal.components.length === 0 ? (
+                    <p className="text-xs text-slate-400">Nenhum componente registrado.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {historyModal.components.map((c) => (
+                        <div key={c.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs flex justify-between items-center gap-3">
+                          <div>
+                            <div className="font-bold">
+                              Ciclo #{c.cycleNumber} — {c.model} ({c.componentType}) · Qtd: {c.quantity}
+                            </div>
+                            <div className="text-slate-500">
+                              Material: {c.material ?? '-'} · Instalado: {new Date(c.installedAt).toLocaleDateString('pt-BR')}
+                              {c.removedAt ? ` · Retirado: ${new Date(c.removedAt).toLocaleDateString('pt-BR')}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <div className="text-right">
+                              <span className={`font-bold ${c.status === 'ATIVO' ? 'text-emerald-700' : 'text-slate-600'}`}>
+                                {c.status}
+                              </span>
+                              <div className="text-slate-500">
+                                {c.calendarDays ? `${c.calendarDays}d corridos` : `${c.remainingConditionPercent}% rem.`}
+                                {c.recordedOperatingHours ? ` / ${c.recordedOperatingHours}h reais` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteComponent(c.id)}
+                              title="Remover componente"
+                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <span className="font-bold text-slate-800">{c.status}</span>
-                          <div className="text-slate-500">
-                            {c.calendarDays ? `${c.calendarDays}d` : `${c.remainingConditionPercent}% rem.`}
-                            {c.recordedOperatingHours ? ` / ${c.recordedOperatingHours}h` : ''}
-                          </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {historyTab === 'inspecoes' && (
+                <div className="space-y-2">
+                  {historyModal.histories.inspections.length === 0 ? (
+                    <p className="text-xs text-slate-400">Nenhuma inspeção registrada para este equipamento.</p>
+                  ) : (
+                    historyModal.histories.inspections.map((item) => (
+                      <div key={item.id} className="p-3 rounded-lg border border-slate-200 text-xs">
+                        <div className="flex justify-between font-bold text-slate-800">
+                          <span>{new Date(item.startedAt).toLocaleString('pt-BR')}</span>
+                          <span>Remanescente: {item.remainingConditionPercent ?? '-'}%</span>
                         </div>
+                        {item.technicalNotes && <p className="text-slate-600 mt-1">{item.technicalNotes}</p>}
+                        {item.recommendations && <p className="text-[#F96302] mt-1">Recomendação: {item.recommendations}</p>}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-lg border border-slate-200">
-                  <div className="font-bold text-slate-700">Inspeções</div>
-                  <div className="text-lg font-black">{historyModal.histories.inspections.length}</div>
+                    ))
+                  )}
                 </div>
-                <div className="p-3 rounded-lg border border-slate-200">
-                  <div className="font-bold text-slate-700">Substituições</div>
-                  <div className="text-lg font-black">{historyModal.histories.replacements.length}</div>
+              )}
+
+              {historyTab === 'substituicoes' && (
+                <div className="space-y-2">
+                  {historyModal.histories.replacements.length === 0 ? (
+                    <p className="text-xs text-slate-400">Nenhuma substituição registrada.</p>
+                  ) : (
+                    historyModal.histories.replacements.map((item) => (
+                      <div key={item.id} className="p-3 rounded-lg border border-slate-200 text-xs">
+                        <div className="font-bold text-slate-800">{new Date(item.startedAt).toLocaleString('pt-BR')}</div>
+                        <p className="text-slate-600 mt-1">{item.technicalNotes || 'Substituição realizada em campo.'}</p>
+                      </div>
+                    ))
+                  )}
                 </div>
-                <div className="p-3 rounded-lg border border-slate-200">
-                  <div className="font-bold text-slate-700">Instalações</div>
-                  <div className="text-lg font-black">{historyModal.histories.installations.length}</div>
+              )}
+
+              {historyTab === 'instalacoes' && (
+                <div className="space-y-2">
+                  {historyModal.histories.installations.length === 0 ? (
+                    <p className="text-xs text-slate-400">Nenhuma atividade de instalação registrada.</p>
+                  ) : (
+                    historyModal.histories.installations.map((item) => (
+                      <div key={item.id} className="p-3 rounded-lg border border-slate-200 text-xs">
+                        <div className="font-bold text-slate-800">{new Date(item.startedAt).toLocaleString('pt-BR')}</div>
+                        <p className="text-slate-600 mt-1">{item.technicalNotes || 'Instalação concluída.'}</p>
+                      </div>
+                    ))
+                  )}
                 </div>
-                <div className="p-3 rounded-lg border border-slate-200">
-                  <div className="font-bold text-slate-700">Ocorrências</div>
-                  <div className="text-lg font-black">{historyModal.histories.occurrences.length}</div>
+              )}
+
+              {historyTab === 'ocorrencias' && (
+                <div className="space-y-2">
+                  {historyModal.histories.occurrences.length === 0 ? (
+                    <p className="text-xs text-slate-400">Nenhuma ocorrência registrada.</p>
+                  ) : (
+                    historyModal.histories.occurrences.map((item) => (
+                      <div key={item.id} className="p-3 rounded-lg border border-red-200 bg-red-50/40 text-xs">
+                        <div className="font-bold text-red-800">{new Date(item.startedAt).toLocaleString('pt-BR')}</div>
+                        <p className="text-slate-700 mt-1">{item.technicalNotes || 'Ocorrência registrada em campo.'}</p>
+                      </div>
+                    ))
+                  )}
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
