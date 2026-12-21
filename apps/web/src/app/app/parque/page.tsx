@@ -1,0 +1,231 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { AppShell } from '@/components/AppShell';
+import { apiFetch } from '@/lib/api';
+
+interface InstalledBaseData {
+  kpis: {
+    totalSoldEquipments: number;
+    totalSuppliedEquipments: number;
+    totalInstalled: number;
+    activeEquipments: number;
+    comodatoCount: number;
+    totalBladesInstalled: number;
+    coverageRatePercent: number | null;
+    bladeReplacementRate: number | null;
+  };
+  byState: Array<{ state: string; count: number }>;
+  byClient: Array<{ clientId: string; name: string; count: number; blades: number }>;
+  byModel: Array<{ model: string; count: number }>;
+}
+
+export default function ParquePage() {
+  const [data, setData] = useState<InstalledBaseData | null>(null);
+  const [clients, setClients] = useState<Array<{ id: string; tradeName: string }>>([]);
+  const [shipForm, setShipForm] = useState({
+    clientId: '',
+    documentNumber: '',
+    itemType: 'EQUIPAMENTO',
+    productModel: '',
+    supplyMode: 'VENDA',
+    quantity: '1',
+  });
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    const [ib, cl] = await Promise.all([
+      apiFetch<InstalledBaseData>('/api/installed-base/overview'),
+      apiFetch<{ items: Array<{ id: string; tradeName: string }> }>('/api/clients'),
+    ]);
+    setData(ib);
+    setClients(cl.items);
+  }, []);
+
+  useEffect(() => {
+    load().catch((e) => setErr(e.message));
+  }, [load]);
+
+  const handleShipment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    setMsg(null);
+    setSaving(true);
+    try {
+      await apiFetch('/api/installed-base/shipments', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientId: shipForm.clientId,
+          shipmentDate: new Date().toISOString(),
+          documentNumber: shipForm.documentNumber || null,
+          itemType: shipForm.itemType,
+          productModel: shipForm.productModel,
+          supplyMode: shipForm.supplyMode,
+          quantity: Number(shipForm.quantity) || 1,
+        }),
+      });
+      setShipForm({ ...shipForm, productModel: '', documentNumber: '' });
+      setMsg('Remessa de fornecimento registrada separadamente das vendas e instalações.');
+      await load();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Erro ao registrar remessa.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <AppShell
+      title="Gestão do Parque Instalado"
+      subtitle="Acompanhamento nacional com separação estrita entre vendidos, fornecidos e instalados"
+    >
+      {msg && (
+        <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+          {msg}
+        </div>
+      )}
+      {err && (
+        <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+          {err}
+        </div>
+      )}
+
+      {data && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="bg-white rounded-xl p-4 border border-slate-200">
+              <div className="text-xs font-semibold text-slate-500 uppercase">Vendidos (Comercial)</div>
+              <div className="text-2xl font-bold mt-1">{data.kpis.totalSoldEquipments}</div>
+            </div>
+            <div className="bg-white rounded-xl p-4 border border-slate-200">
+              <div className="text-xs font-semibold text-slate-500 uppercase">Fornecidos (Remessas)</div>
+              <div className="text-2xl font-bold mt-1">{data.kpis.totalSuppliedEquipments}</div>
+            </div>
+            <div className="bg-white rounded-xl p-4 border border-slate-200">
+              <div className="text-xs font-semibold text-slate-500 uppercase">Instalados / Ativos</div>
+              <div className="text-2xl font-bold text-[#F96302] mt-1">
+                {data.kpis.totalInstalled} / {data.kpis.activeEquipments}
+              </div>
+              <div className="text-xs text-slate-500">Comodato: {data.kpis.comodatoCount}</div>
+            </div>
+            <div className="bg-white rounded-xl p-4 border border-slate-200">
+              <div className="text-xs font-semibold text-slate-500 uppercase">
+                Lâminas Instaladas
+              </div>
+              <div className="text-2xl font-bold mt-1">{data.kpis.totalBladesInstalled}</div>
+              <div className="text-xs text-slate-500">
+                Cobertura:{' '}
+                {data.kpis.coverageRatePercent !== null ? `${data.kpis.coverageRatePercent}%` : '-'}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+            <div className="bg-white rounded-xl border border-slate-200 p-5">
+              <h3 className="text-sm font-bold mb-3">Equipamentos por Estado (UF)</h3>
+              <div className="space-y-2">
+                {data.byState.length === 0 ? (
+                  <p className="text-xs text-slate-400">Sem equipamentos cadastrados.</p>
+                ) : (
+                  data.byState.map((s) => (
+                    <div key={s.state} className="flex justify-between text-sm border-b border-slate-100 pb-1.5">
+                      <span className="font-semibold">{s.state}</span>
+                      <span>{s.count} un.</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 p-5">
+              <h3 className="text-sm font-bold mb-3">Equipamentos por Cliente</h3>
+              <div className="space-y-2">
+                {data.byClient.length === 0 ? (
+                  <p className="text-xs text-slate-400">Nenhum cliente com equipamento instalado.</p>
+                ) : (
+                  data.byClient.map((c) => (
+                    <div key={c.clientId} className="flex justify-between text-sm border-b border-slate-100 pb-1.5">
+                      <span className="font-medium truncate">{c.name}</span>
+                      <span className="shrink-0 text-slate-600">
+                        {c.count} eq. ({c.blades} lâm.)
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 p-5">
+              <h3 className="text-sm font-bold mb-3">Modelos Instalados</h3>
+              <div className="space-y-2">
+                {data.byModel.length === 0 ? (
+                  <p className="text-xs text-slate-400">Nenhum modelo cadastrado.</p>
+                ) : (
+                  data.byModel.map((m) => (
+                    <div key={m.model} className="flex justify-between text-sm border-b border-slate-100 pb-1.5">
+                      <span className="font-medium">{m.model}</span>
+                      <span>{m.count}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      <form onSubmit={handleShipment} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <h3 className="text-sm font-bold text-slate-900">Registrar Remessa / Fornecimento</h3>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <select
+            required
+            value={shipForm.clientId}
+            onChange={(e) => setShipForm({ ...shipForm, clientId: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          >
+            <option value="">Cliente *</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.tradeName}</option>)}
+          </select>
+          <select
+            value={shipForm.itemType}
+            onChange={(e) => setShipForm({ ...shipForm, itemType: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          >
+            <option value="EQUIPAMENTO">Equipamento</option>
+            <option value="LAMINA">Lâmina</option>
+            <option value="COMPONENTE">Componente</option>
+          </select>
+          <input
+            required
+            placeholder="Modelo *"
+            value={shipForm.productModel}
+            onChange={(e) => setShipForm({ ...shipForm, productModel: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          />
+          <input
+            type="number"
+            min={1}
+            value={shipForm.quantity}
+            onChange={(e) => setShipForm({ ...shipForm, quantity: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          />
+          <input
+            placeholder="NF / Remessa"
+            value={shipForm.documentNumber}
+            onChange={(e) => setShipForm({ ...shipForm, documentNumber: e.target.value })}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-4 py-2 rounded-lg bg-[#04132B] text-white font-semibold text-xs cursor-pointer disabled:opacity-50"
+        >
+          {saving ? 'Registrando...' : 'Registrar Fornecimento'}
+        </button>
+      </form>
+    </AppShell>
+  );
+}

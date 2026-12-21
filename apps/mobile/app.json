@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Proflux Campo",
+    "slug": "proflux-campo",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "br.com.proflux.campo",
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "CAMERA"]
+    },
+    "ios": {
+      "bundleIdentifier": "br.com.proflux.campo",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "A Proflux utiliza sua localização para registrar evidências de inspeções em campo.",
+        "NSCameraUsageDescription": "A Proflux utiliza a câmera para registrar evidências fotográficas dos equipamentos."
+      }
+    }
+  }
+}

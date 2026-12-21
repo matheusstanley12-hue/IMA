@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+:root {
+  --proflux-navy: #0b1220;
+  --proflux-slate: #111c33;
+  --proflux-orange: #f97316;
+  --proflux-cyan: #0ea5e9;
+}
+
+body {
+  background-color: #f1f5f9;
+  color: #0f172a;
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}

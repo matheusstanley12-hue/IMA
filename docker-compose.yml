@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: proflux_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: proflux
+      POSTGRES_PASSWORD: proflux_dev_password
+      POSTGRES_DB: proflux_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - proflux_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proflux -d proflux_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  proflux_pgdata:

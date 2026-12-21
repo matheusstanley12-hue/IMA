@@ -1,0 +1,917 @@
+import type { FastifyInstance } from 'fastify';
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import * as XLSX from 'xlsx';
+import {
+  createAreaSchema,
+  createClientSchema,
+  createComponentSchema,
+  createEquipmentSchema,
+  createSubareaSchema,
+  createTagSchema,
+  createUnitSchema,
+} from '@proflux/shared';
+import type { AppDatabase } from '../db/index.js';
+import {
+  areas,
+  clients,
+  components,
+  equipments,
+  fieldActivities,
+  operationalUnits,
+  subareas,
+  tags,
+} from '../db/schema.js';
+import {
+  canAccessClient,
+  requirePermission,
+  resolveUserScope,
+  validateHierarchyChain,
+} from '../middleware/auth.js';
+import { writeAuditLog } from '../utils/audit.js';
+
+export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatabase) {
+  // ---------------- CLIENTS ----------------
+  app.get(
+    '/api/clients',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request) => {
+      const scope = await resolveUserScope(db, request.user);
+      if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        const items = await db
+          .select()
+          .from(clients)
+          .where(inArray(clients.id, scope.clientIds))
+          .orderBy(clients.tradeName);
+        return { items };
+      }
+      const items = await db.select().from(clients).orderBy(clients.tradeName);
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/clients',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const parsed = createClientSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      const cnpjClean = parsed.data.cnpj.replace(/\D/g, '');
+      if (cnpjClean.length !== 14) {
+        return reply.code(400).send({ error: 'CNPJ deve conter 14 dígitos.' });
+      }
+      const existing = await db.select().from(clients).where(eq(clients.cnpj, cnpjClean));
+      if (existing.length > 0) {
+        return reply.code(409).send({ error: 'Cliente com este CNPJ já cadastrado.' });
+      }
+      const [created] = await db
+        .insert(clients)
+        .values({ ...parsed.data, cnpj: cnpjClean })
+        .returning();
+
+      await writeAuditLog(db, {
+        userId: request.user.id,
+        userRole: request.user.role,
+        action: 'CREATE_CLIENT',
+        entityType: 'CLIENT',
+        entityId: created.id,
+        clientId: created.id,
+        after: created,
+        ipAddress: request.ip,
+      });
+
+      return reply.code(201).send(created);
+    }
+  );
+
+  app.delete(
+    '/api/clients/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const [existing] = await db.select().from(clients).where(eq(clients.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Cliente não encontrado.' });
+      await db.delete(clients).where(eq(clients.id, id));
+      await writeAuditLog(db, {
+        userId: request.user.id,
+        userRole: request.user.role,
+        action: 'DELETE_CLIENT',
+        entityType: 'CLIENT',
+        entityId: id,
+        clientId: id,
+        before: existing,
+        ipAddress: request.ip,
+      });
+      return reply.send({ deleted: true });
+    }
+  );
+
+  // ---------------- OPERATIONAL UNITS ----------------
+  app.get(
+    '/api/units',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request, reply) => {
+      const { clientId } = request.query as { clientId?: string };
+      const scope = await resolveUserScope(db, request.user);
+
+      if (clientId && !canAccessClient(scope, clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para acessar unidades deste cliente.' });
+      }
+
+      const conditions = [];
+      if (clientId) conditions.push(eq(operationalUnits.clientId, clientId));
+      else if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        conditions.push(inArray(operationalUnits.clientId, scope.clientIds));
+      }
+      if (!scope.unrestricted && scope.unitIds.length > 0) {
+        conditions.push(inArray(operationalUnits.id, scope.unitIds));
+      }
+
+      const items =
+        conditions.length > 0
+          ? await db
+              .select()
+              .from(operationalUnits)
+              .where(and(...conditions))
+              .orderBy(operationalUnits.name)
+          : await db.select().from(operationalUnits).orderBy(operationalUnits.name);
+
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/units',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const parsed = createUnitSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      const [client] = await db
+        .select()
+        .from(clients)
+        .where(eq(clients.id, parsed.data.clientId));
+      if (!client) {
+        return reply.code(404).send({ error: 'Cliente informado não existe.' });
+      }
+      try {
+        const [created] = await db.insert(operationalUnits).values(parsed.data).returning();
+        await writeAuditLog(db, {
+          userId: request.user.id,
+          userRole: request.user.role,
+          action: 'CREATE_UNIT',
+          entityType: 'OPERATIONAL_UNIT',
+          entityId: created.id,
+          clientId: created.clientId,
+          after: created,
+          ipAddress: request.ip,
+        });
+        return reply.code(201).send(created);
+      } catch {
+        return reply.code(409).send({ error: 'Código de unidade já cadastrado para este cliente.' });
+      }
+    }
+  );
+
+  // ---------------- AREAS ----------------
+  app.get(
+    '/api/areas',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request, reply) => {
+      const { unitId } = request.query as { unitId?: string };
+      const scope = await resolveUserScope(db, request.user);
+
+      if (unitId) {
+        const check = await validateHierarchyChain(db, { unitId });
+        if (!check.ok || !check.resolved) {
+          return reply.code(404).send({ error: check.error });
+        }
+        if (!canAccessClient(scope, check.resolved.clientId)) {
+          return reply.code(403).send({ error: 'Acesso negado a esta unidade.' });
+        }
+        const items = await db
+          .select()
+          .from(areas)
+          .where(eq(areas.unitId, unitId))
+          .orderBy(areas.name);
+        return { items };
+      }
+
+      if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        const allowedUnits = await db
+          .select({ id: operationalUnits.id })
+          .from(operationalUnits)
+          .where(inArray(operationalUnits.clientId, scope.clientIds));
+        const unitIds = allowedUnits.map((u) => u.id);
+        if (unitIds.length === 0) return { items: [] };
+        const items = await db
+          .select()
+          .from(areas)
+          .where(inArray(areas.unitId, unitIds))
+          .orderBy(areas.name);
+        return { items };
+      }
+
+      const items = await db.select().from(areas).orderBy(areas.name);
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/areas',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const parsed = createAreaSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      const check = await validateHierarchyChain(db, { unitId: parsed.data.unitId });
+      if (!check.ok || !check.resolved) {
+        return reply.code(400).send({ error: check.error });
+      }
+      try {
+        const [created] = await db.insert(areas).values(parsed.data).returning();
+        await writeAuditLog(db, {
+          userId: request.user.id,
+          userRole: request.user.role,
+          action: 'CREATE_AREA',
+          entityType: 'AREA',
+          entityId: created.id,
+          clientId: check.resolved.clientId,
+          after: created,
+          ipAddress: request.ip,
+        });
+        return reply.code(201).send(created);
+      } catch {
+        return reply.code(409).send({ error: 'Código de área já cadastrado nesta unidade.' });
+      }
+    }
+  );
+
+  // ---------------- SUBAREAS (MULTI-LEVEL) ----------------
+  app.get(
+    '/api/subareas',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request, reply) => {
+      const { areaId } = request.query as { areaId?: string };
+      const scope = await resolveUserScope(db, request.user);
+
+      if (areaId) {
+        const check = await validateHierarchyChain(db, { areaId });
+        if (!check.ok || !check.resolved) {
+          return reply.code(404).send({ error: check.error });
+        }
+        if (!canAccessClient(scope, check.resolved.clientId)) {
+          return reply.code(403).send({ error: 'Acesso negado a esta área.' });
+        }
+        const items = await db
+          .select()
+          .from(subareas)
+          .where(eq(subareas.areaId, areaId))
+          .orderBy(subareas.level, subareas.name);
+        return { items };
+      }
+
+      if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        const allowedUnits = await db
+          .select({ id: operationalUnits.id })
+          .from(operationalUnits)
+          .where(inArray(operationalUnits.clientId, scope.clientIds));
+        const unitIds = allowedUnits.map((u) => u.id);
+        if (unitIds.length === 0) return { items: [] };
+        const allowedAreas = await db
+          .select({ id: areas.id })
+          .from(areas)
+          .where(inArray(areas.unitId, unitIds));
+        const areaIds = allowedAreas.map((a) => a.id);
+        if (areaIds.length === 0) return { items: [] };
+        const items = await db
+          .select()
+          .from(subareas)
+          .where(inArray(subareas.areaId, areaIds))
+          .orderBy(subareas.level, subareas.name);
+        return { items };
+      }
+
+      const items = await db
+        .select()
+        .from(subareas)
+        .orderBy(subareas.level, subareas.name);
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/subareas',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const parsed = createSubareaSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      let level = parsed.data.level;
+      if (parsed.data.parentSubareaId) {
+        const [parent] = await db
+          .select()
+          .from(subareas)
+          .where(eq(subareas.id, parsed.data.parentSubareaId));
+        if (!parent || parent.areaId !== parsed.data.areaId) {
+          return reply.code(400).send({ error: 'Subárea pai não pertence à área selecionada.' });
+        }
+        level = parent.level + 1;
+      }
+      try {
+        const [created] = await db
+          .insert(subareas)
+          .values({ ...parsed.data, level })
+          .returning();
+        return reply.code(201).send(created);
+      } catch {
+        return reply.code(409).send({ error: 'Código de subárea já cadastrado nesta área.' });
+      }
+    }
+  );
+
+  // ---------------- TAGS / CONVEYORS ----------------
+  app.get(
+    '/api/tags',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request, reply) => {
+      const { clientId, unitId, areaId } = request.query as {
+        clientId?: string;
+        unitId?: string;
+        areaId?: string;
+      };
+      const scope = await resolveUserScope(db, request.user);
+      if (clientId && !canAccessClient(scope, clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
+      }
+
+      const conditions = [];
+      if (clientId) conditions.push(eq(tags.clientId, clientId));
+      else if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        conditions.push(inArray(tags.clientId, scope.clientIds));
+      }
+      if (unitId) conditions.push(eq(tags.unitId, unitId));
+      if (areaId) conditions.push(eq(tags.areaId, areaId));
+
+      const items =
+        conditions.length > 0
+          ? await db.select().from(tags).where(and(...conditions)).orderBy(tags.code)
+          : await db.select().from(tags).orderBy(tags.code);
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/tags',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const parsed = createTagSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+
+      const check = await validateHierarchyChain(db, {
+        unitId: parsed.data.unitId,
+        areaId: parsed.data.areaId,
+      });
+      if (!check.ok || !check.resolved) {
+        return reply.code(400).send({ error: check.error });
+      }
+
+      if (parsed.data.subareaId) {
+        const [sub] = await db
+          .select()
+          .from(subareas)
+          .where(eq(subareas.id, parsed.data.subareaId));
+        if (!sub || sub.areaId !== parsed.data.areaId) {
+          return reply.code(400).send({ error: 'Subárea não pertence à área selecionada.' });
+        }
+      }
+
+      try {
+        const [created] = await db
+          .insert(tags)
+          .values({
+            ...parsed.data,
+            clientId: check.resolved.clientId,
+          })
+          .returning();
+
+        await writeAuditLog(db, {
+          userId: request.user.id,
+          userRole: request.user.role,
+          action: 'CREATE_TAG',
+          entityType: 'TAG',
+          entityId: created.id,
+          clientId: created.clientId,
+          after: created,
+          ipAddress: request.ip,
+        });
+        return reply.code(201).send(created);
+      } catch {
+        return reply.code(409).send({ error: 'Código de TAG já cadastrado nesta unidade.' });
+      }
+    }
+  );
+
+  // ---------------- EQUIPMENTS ----------------
+  app.get(
+    '/api/equipments',
+    { preHandler: [requirePermission('equipment:read')] },
+    async (request, reply) => {
+      const { clientId, unitId, areaId, tagId } = request.query as {
+        clientId?: string;
+        unitId?: string;
+        areaId?: string;
+        tagId?: string;
+      };
+      const scope = await resolveUserScope(db, request.user);
+      if (clientId && !canAccessClient(scope, clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
+      }
+
+      const conditions = [];
+      if (clientId) conditions.push(eq(equipments.clientId, clientId));
+      else if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        conditions.push(inArray(equipments.clientId, scope.clientIds));
+      }
+      if (unitId) conditions.push(eq(equipments.unitId, unitId));
+      if (areaId) conditions.push(eq(equipments.areaId, areaId));
+      if (tagId) conditions.push(eq(equipments.tagId, tagId));
+
+      const items =
+        conditions.length > 0
+          ? await db
+              .select()
+              .from(equipments)
+              .where(and(...conditions))
+              .orderBy(desc(equipments.createdAt))
+          : await db.select().from(equipments).orderBy(desc(equipments.createdAt));
+
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/equipments',
+    { preHandler: [requirePermission('equipment:write')] },
+    async (request, reply) => {
+      const parsed = createEquipmentSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+
+      const check = await validateHierarchyChain(db, { tagId: parsed.data.tagId });
+      if (!check.ok || !check.resolved || !check.resolved.unitId || !check.resolved.areaId) {
+        return reply.code(400).send({ error: check.error ?? 'TAG inválida.' });
+      }
+
+      const [created] = await db
+        .insert(equipments)
+        .values({
+          ...parsed.data,
+          clientId: check.resolved.clientId,
+          unitId: check.resolved.unitId,
+          areaId: check.resolved.areaId,
+          installedAt: parsed.data.installedAt ? new Date(parsed.data.installedAt) : null,
+        })
+        .returning();
+
+      // Auto-register initial active blade component cycle if blade model is specified
+      if (parsed.data.bladeModel) {
+        await db.insert(components).values({
+          equipmentId: created.id,
+          clientId: created.clientId,
+          componentType: 'LAMINA',
+          manufacturer: parsed.data.manufacturer,
+          model: parsed.data.bladeModel,
+          material: parsed.data.bladeMaterial ?? null,
+          quantity: parsed.data.bladeQuantity,
+          cycleNumber: 1,
+          installedAt: created.installedAt ?? new Date(),
+          expectedLifeHours: parsed.data.expectedBladeLifeHours ?? null,
+          remainingConditionPercent: 100,
+          status: 'ATIVO',
+        });
+      }
+
+      await writeAuditLog(db, {
+        userId: request.user.id,
+        userRole: request.user.role,
+        action: 'CREATE_EQUIPMENT',
+        entityType: 'EQUIPMENT',
+        entityId: created.id,
+        clientId: created.clientId,
+        after: created,
+        ipAddress: request.ip,
+      });
+
+      return reply.code(201).send(created);
+    }
+  );
+
+  app.get(
+    '/api/equipments/:id/history',
+    { preHandler: [requirePermission('equipment:read')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const [eqRow] = await db.select().from(equipments).where(eq(equipments.id, id));
+      if (!eqRow) return reply.code(404).send({ error: 'Equipamento não encontrado.' });
+
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, eqRow.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado a este equipamento.' });
+      }
+
+      const [tagRow] = await db.select().from(tags).where(eq(tags.id, eqRow.tagId));
+      const compRows = await db
+        .select()
+        .from(components)
+        .where(eq(components.equipmentId, id))
+        .orderBy(desc(components.cycleNumber), desc(components.installedAt));
+
+      const actRows = await db
+        .select()
+        .from(fieldActivities)
+        .where(eq(fieldActivities.equipmentId, id))
+        .orderBy(desc(fieldActivities.startedAt));
+
+      return {
+        equipment: eqRow,
+        tag: tagRow ?? null,
+        components: compRows,
+        histories: {
+          installations: actRows.filter(
+            (a) =>
+              a.activityType === 'INSTALACAO_RASPADOR' ||
+              a.activityType === 'INSTALACAO_EQUIPAMENTO'
+          ),
+          inspections: actRows.filter((a) => a.activityType === 'INSPECAO'),
+          replacements: actRows.filter(
+            (a) =>
+              a.activityType === 'SUBSTITUICAO_LAMINA' || a.activityType === 'TROCA_COMPONENTE'
+          ),
+          occurrences: actRows.filter((a) => a.activityType === 'REGISTRO_OCORRENCIA'),
+        },
+      };
+    }
+  );
+
+  // ---------------- COMPONENTS ----------------
+  app.get(
+    '/api/components',
+    { preHandler: [requirePermission('equipment:read')] },
+    async (request, reply) => {
+      const { equipmentId } = request.query as { equipmentId?: string };
+      const scope = await resolveUserScope(db, request.user);
+
+      if (equipmentId) {
+        const check = await validateHierarchyChain(db, { equipmentId });
+        if (!check.ok || !check.resolved) return reply.code(404).send({ error: check.error });
+        if (!canAccessClient(scope, check.resolved.clientId)) {
+          return reply.code(403).send({ error: 'Acesso negado.' });
+        }
+        const items = await db
+          .select()
+          .from(components)
+          .where(eq(components.equipmentId, equipmentId))
+          .orderBy(desc(components.cycleNumber));
+        return { items };
+      }
+
+      const items = scope.unrestricted
+        ? await db.select().from(components).orderBy(desc(components.createdAt))
+        : scope.clientIds.length > 0
+          ? await db
+              .select()
+              .from(components)
+              .where(inArray(components.clientId, scope.clientIds))
+              .orderBy(desc(components.createdAt))
+          : [];
+      return { items };
+    }
+  );
+
+  app.post(
+    '/api/components',
+    { preHandler: [requirePermission('equipment:write')] },
+    async (request, reply) => {
+      const parsed = createComponentSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      const check = await validateHierarchyChain(db, { equipmentId: parsed.data.equipmentId });
+      if (!check.ok || !check.resolved) {
+        return reply.code(400).send({ error: check.error });
+      }
+      const existingCycles = await db
+        .select()
+        .from(components)
+        .where(
+          and(
+            eq(components.equipmentId, parsed.data.equipmentId),
+            eq(components.componentType, parsed.data.componentType)
+          )
+        );
+      const nextCycle =
+        existingCycles.reduce((max, c) => Math.max(max, c.cycleNumber), 0) + 1;
+
+      const [created] = await db
+        .insert(components)
+        .values({
+          ...parsed.data,
+          clientId: check.resolved.clientId,
+          cycleNumber: nextCycle,
+          installedAt: new Date(parsed.data.installedAt),
+          currentThicknessMm: parsed.data.initialThicknessMm ?? null,
+          status: 'ATIVO',
+        })
+        .returning();
+
+      return reply.code(201).send(created);
+    }
+  );
+
+  // ---------------- EXCEL IMPORT & TEMPLATE ----------------
+  app.get(
+    '/api/hierarchy/import-template',
+    { preHandler: [requirePermission('hierarchy:import')] },
+    async (_request, reply) => {
+      const wb = XLSX.utils.book_new();
+      const headers = [
+        {
+          cliente_razao_social: 'Mineradora Exemplo S.A.',
+          cliente_fantasia: 'Mineradora Exemplo',
+          cliente_cnpj: '12345678000199',
+          unidade_codigo: 'UNI-MG-01',
+          unidade_nome: 'Complexo Itabira',
+          unidade_cidade: 'Itabira',
+          unidade_uf: 'MG',
+          area_codigo: 'BRIT-01',
+          area_nome: 'Britagem Primária',
+          subarea_codigo: 'SUB-01',
+          subarea_nome: 'Linha 1',
+          tag_codigo: 'TC-101',
+          tag_nome: 'Transportador Correia 101',
+          transportador_nome: 'TC-101 Alimentação',
+          largura_correia_mm: 1200,
+          velocidade_correia_ms: 3.5,
+          material_transportado: 'Minério de Ferro',
+          equipamento_fabricante: 'Proflux',
+          equipamento_modelo: 'PFX-HD-1200',
+          equipamento_tipo: 'Raspador',
+          raspador_tipo: 'Lâmina Segmentada',
+          raspador_posicao: 'PRIMARIO',
+          lamina_modelo: 'LAM-PU-1200',
+          lamina_material: 'Poliuretano 90 Shore A',
+          lamina_quantidade: 6,
+          modalidade_fornecimento: 'VENDA',
+          numero_serie: 'SN-2026-001',
+        },
+      ];
+      const ws = XLSX.utils.json_to_sheet(headers);
+      XLSX.utils.book_append_sheet(wb, ws, 'CadastroHierarquico');
+      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+
+      reply
+        .header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        .header('Content-Disposition', 'attachment; filename="proflux_modelo_importacao.xlsx"')
+        .send(buf);
+    }
+  );
+
+  app.post(
+    '/api/hierarchy/import-excel',
+    { preHandler: [requirePermission('hierarchy:import')] },
+    async (request, reply) => {
+      const file = await request.file();
+      if (!file) {
+        return reply.code(400).send({ error: 'Envie um arquivo Excel (.xlsx ou .xls).' });
+      }
+      const buffer = await file.toBuffer();
+      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+
+      const summary = {
+        totalRows: rows.length,
+        clientsCreated: 0,
+        unitsCreated: 0,
+        areasCreated: 0,
+        subareasCreated: 0,
+        tagsCreated: 0,
+        equipmentsCreated: 0,
+        duplicatesSkipped: 0,
+        errors: [] as Array<{ row: number; message: string }>,
+      };
+
+      for (let i = 0; i < rows.length; i++) {
+        const rowNum = i + 2;
+        const r = rows[i];
+        try {
+          const cnpj = String(r.cliente_cnpj ?? '').replace(/\D/g, '');
+          const legalName = String(r.cliente_razao_social ?? '').trim();
+          const tradeName = String(r.cliente_fantasia ?? legalName).trim();
+          const unitCode = String(r.unidade_codigo ?? '').trim();
+          const unitName = String(r.unidade_nome ?? '').trim();
+          const city = String(r.unidade_cidade ?? '').trim();
+          const uf = String(r.unidade_uf ?? '').trim().toUpperCase();
+          const areaCode = String(r.area_codigo ?? '').trim();
+          const areaName = String(r.area_nome ?? '').trim();
+          const tagCode = String(r.tag_codigo ?? '').trim();
+
+          if (cnpj.length !== 14 || !legalName || !unitCode || !areaCode || !tagCode) {
+            summary.errors.push({
+              row: rowNum,
+              message: 'Campos obrigatórios ausentes ou CNPJ inválido (14 dígitos).',
+            });
+            continue;
+          }
+
+          // 1. Client
+          let [client] = await db.select().from(clients).where(eq(clients.cnpj, cnpj));
+          if (!client) {
+            [client] = await db
+              .insert(clients)
+              .values({ legalName, tradeName, cnpj })
+              .returning();
+            summary.clientsCreated++;
+          }
+
+          // 2. Unit
+          let [unit] = await db
+            .select()
+            .from(operationalUnits)
+            .where(
+              and(eq(operationalUnits.clientId, client.id), eq(operationalUnits.code, unitCode))
+            );
+          if (!unit) {
+            [unit] = await db
+              .insert(operationalUnits)
+              .values({
+                clientId: client.id,
+                code: unitCode,
+                name: unitName || unitCode,
+                city: city || 'Não informada',
+                state: uf || 'MG',
+              })
+              .returning();
+            summary.unitsCreated++;
+          }
+
+          // 3. Area
+          let [area] = await db
+            .select()
+            .from(areas)
+            .where(and(eq(areas.unitId, unit.id), eq(areas.code, areaCode)));
+          if (!area) {
+            [area] = await db
+              .insert(areas)
+              .values({ unitId: unit.id, code: areaCode, name: areaName || areaCode })
+              .returning();
+            summary.areasCreated++;
+          }
+
+          // 4. Optional Subarea
+          let subareaId: string | null = null;
+          const subCode = String(r.subarea_codigo ?? '').trim();
+          if (subCode) {
+            let [sub] = await db
+              .select()
+              .from(subareas)
+              .where(and(eq(subareas.areaId, area.id), eq(subareas.code, subCode)));
+            if (!sub) {
+              [sub] = await db
+                .insert(subareas)
+                .values({
+                  areaId: area.id,
+                  code: subCode,
+                  name: String(r.subarea_nome ?? subCode).trim(),
+                  level: 1,
+                })
+                .returning();
+              summary.subareasCreated++;
+            }
+            subareaId = sub.id;
+          }
+
+          // 5. TAG
+          let [tag] = await db
+            .select()
+            .from(tags)
+            .where(and(eq(tags.unitId, unit.id), eq(tags.code, tagCode)));
+          if (!tag) {
+            [tag] = await db
+              .insert(tags)
+              .values({
+                clientId: client.id,
+                unitId: unit.id,
+                areaId: area.id,
+                subareaId,
+                code: tagCode,
+                name: String(r.tag_nome ?? tagCode).trim(),
+                conveyorName: String(r.transportador_nome ?? tagCode).trim(),
+                beltWidthMm: Number(r.largura_correia_mm) || null,
+                beltSpeedMs: Number(r.velocidade_correia_ms) || null,
+                transportedMaterial: String(r.material_transportado ?? '').trim() || null,
+              })
+              .returning();
+            summary.tagsCreated++;
+          }
+
+          // 6. Equipment (dedup by tag + model + serialNumber)
+          const model = String(r.equipamento_modelo ?? '').trim();
+          const serial = String(r.numero_serie ?? '').trim() || null;
+          if (model) {
+            const existingEqs = await db
+              .select()
+              .from(equipments)
+              .where(eq(equipments.tagId, tag.id));
+            const isDup = existingEqs.some(
+              (e) =>
+                e.model.toLowerCase() === model.toLowerCase() &&
+                (serial ? e.serialNumber === serial : e.scraperPosition === (String(r.raspador_posicao ?? '').trim() || null))
+            );
+            if (isDup) {
+              summary.duplicatesSkipped++;
+            } else {
+              const bladeModelVal = String(r.lamina_modelo ?? '').trim() || null;
+              const bladeMaterialVal = String(r.lamina_material ?? '').trim() || null;
+              const bladeQtyVal = Number(r.lamina_quantidade) || 1;
+              const manufacturerVal = String(r.equipamento_fabricante ?? 'Proflux').trim();
+              const [createdEq] = await db
+                .insert(equipments)
+                .values({
+                  clientId: client.id,
+                  unitId: unit.id,
+                  areaId: area.id,
+                  tagId: tag.id,
+                  manufacturer: manufacturerVal,
+                  model,
+                  serialNumber: serial,
+                  equipmentType: String(r.equipamento_tipo ?? 'Raspador').trim(),
+                  scraperType: String(r.raspador_tipo ?? '').trim() || null,
+                  scraperPosition: String(r.raspador_posicao ?? 'PRIMARIO').trim().toUpperCase(),
+                  beltWidthMm: Number(r.largura_correia_mm) || null,
+                  beltSpeedMs: Number(r.velocidade_correia_ms) || null,
+                  transportedMaterial: String(r.material_transportado ?? '').trim() || null,
+                  bladeModel: bladeModelVal,
+                  bladeMaterial: bladeMaterialVal,
+                  bladeQuantity: bladeQtyVal,
+                  installedAt: new Date(),
+                  supplyMode: String(r.modalidade_fornecimento ?? 'VENDA').trim().toUpperCase(),
+                })
+                .returning();
+
+              if (bladeModelVal) {
+                await db.insert(components).values({
+                  equipmentId: createdEq.id,
+                  clientId: client.id,
+                  componentType: 'LAMINA',
+                  manufacturer: manufacturerVal,
+                  model: bladeModelVal,
+                  material: bladeMaterialVal,
+                  quantity: bladeQtyVal,
+                  cycleNumber: 1,
+                  installedAt: new Date(),
+                  remainingConditionPercent: 100,
+                  status: 'ATIVO',
+                });
+              }
+              summary.equipmentsCreated++;
+            }
+          }
+        } catch (err) {
+          summary.errors.push({
+            row: rowNum,
+            message: err instanceof Error ? err.message : 'Erro desconhecido ao importar linha.',
+          });
+        }
+      }
+
+      await writeAuditLog(db, {
+        userId: request.user.id,
+        userRole: request.user.role,
+        action: 'IMPORT_EXCEL_HIERARCHY',
+        entityType: 'HIERARCHY',
+        after: summary,
+        ipAddress: request.ip,
+      });
+
+      return reply.send(summary);
+    }
+  );
+}

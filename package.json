@@ -1,0 +1,23 @@
+{
+  "name": "proflux-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plataforma de Gestão Industrial — Proflux Tecnologia",
+  "workspaces": [
+    "packages/*",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@proflux/api",
+    "dev:web": "npm run dev --workspace=@proflux/web",
+    "build": "npm run build --workspace=@proflux/shared && npm run build --workspace=@proflux/api && npm run build --workspace=@proflux/web",
+    "test": "npm run test --workspace=@proflux/shared && npm run test --workspace=@proflux/api",
+    "db:migrate": "npm run db:migrate --workspace=@proflux/api",
+    "db:seed": "npm run db:seed --workspace=@proflux/api",
+    "typecheck": "npm run typecheck --workspace=@proflux/shared && npm run typecheck --workspace=@proflux/api && npm run typecheck --workspace=@proflux/web"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

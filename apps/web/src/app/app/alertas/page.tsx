@@ -1,0 +1,269 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { AppShell } from '@/components/AppShell';
+import { apiFetch } from '@/lib/api';
+
+interface AlertItem {
+  id: string;
+  alertType: string;
+  severity: 'VERDE' | 'AMARELO' | 'VERMELHO';
+  title: string;
+  message: string;
+  status: string;
+  createdAt: string;
+}
+
+interface AlertParams {
+  greenMinPercent: number;
+  yellowMinPercent: number;
+  noReportAlertDays: number;
+  escalationAlertDays: number;
+  emailEnabled: boolean;
+  whatsappEnabled: boolean;
+}
+
+export default function AlertasPage() {
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [params, setParams] = useState<AlertParams>({
+    greenMinPercent: 60,
+    yellowMinPercent: 40,
+    noReportAlertDays: 60,
+    escalationAlertDays: 90,
+    emailEnabled: false,
+    whatsappEnabled: false,
+  });
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const [aRes, pRes] = await Promise.all([
+      apiFetch<{ items: AlertItem[] }>('/api/alerts'),
+      apiFetch<{ parameters: AlertParams }>('/api/alerts/parameters'),
+    ]);
+    setAlerts(aRes.items);
+    setParams(pRes.parameters);
+  }, []);
+
+  useEffect(() => {
+    load().catch((e) => setErr(e.message));
+  }, [load]);
+
+  const handleSaveParams = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    setMsg(null);
+    setBusy(true);
+    try {
+      await apiFetch('/api/alerts/parameters', {
+        method: 'PATCH',
+        body: JSON.stringify(params),
+      });
+      setMsg('Parâmetros de alerta atualizados no banco de dados.');
+      await load();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Erro ao salvar parâmetros.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEvaluate = async () => {
+    setErr(null);
+    setMsg(null);
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ evaluatedEquipments: number; alertsCreated: number }>(
+        '/api/alerts/evaluate',
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      setMsg(
+        `Motor de alertas executado: ${res.evaluatedEquipments} equipamentos avaliados, ${res.alertsCreated} novos alertas gerados.`
+      );
+      await load();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Erro ao executar verificação de alertas.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateAlertStatus = async (id: string, status: string) => {
+    setErr(null);
+    try {
+      await apiFetch(`/api/alerts/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      setMsg(`Alerta atualizado para ${status}.`);
+      await load();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Erro ao atualizar alerta.');
+    }
+  };
+
+  return (
+    <AppShell
+      title="Alertas Inteligentes & Parâmetros"
+      subtitle="Limites configuráveis (Verde >= 60%, Amarelo < 60%, Vermelho < 40%) e escalonamento 60/90 dias"
+    >
+      {msg && (
+        <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+          {msg}
+        </div>
+      )}
+      {err && (
+        <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+          {err}
+        </div>
+      )}
+
+      <form onSubmit={handleSaveParams} className="bg-white rounded-xl border border-slate-200 p-5 mb-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Parâmetros Editáveis pelo Gestor</h2>
+            <p className="text-xs text-slate-500">
+              Percentuais interpretados como <strong>condição remanescente útil da lâmina</strong> (sujeitos à homologação).
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleEvaluate}
+            className="px-3 py-2 rounded-lg bg-[#04132B] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Executar Verificação de Vencimentos (60d / 90d)
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-emerald-700 mb-1">
+              Verde — Mínimo (%)
+            </label>
+            <input
+              type="number"
+              value={params.greenMinPercent}
+              onChange={(e) => setParams({ ...params, greenMinPercent: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-amber-700 mb-1">
+              Amarelo — Mínimo (%)
+            </label>
+            <input
+              type="number"
+              value={params.yellowMinPercent}
+              onChange={(e) => setParams({ ...params, yellowMinPercent: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Sem Relatório (dias)
+            </label>
+            <input
+              type="number"
+              value={params.noReportAlertDays}
+              onChange={(e) => setParams({ ...params, noReportAlertDays: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-red-700 mb-1">
+              Escalonamento Crítico (dias)
+            </label>
+            <input
+              type="number"
+              value={params.escalationAlertDays}
+              onChange={(e) => setParams({ ...params, escalationAlertDays: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-6 text-xs text-slate-700">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={params.emailEnabled}
+              onChange={(e) => setParams({ ...params, emailEnabled: e.target.checked })}
+            />
+            Notificações por E-mail (requer credenciais SMTP)
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={params.whatsappEnabled}
+              onChange={(e) => setParams({ ...params, whatsappEnabled: e.target.checked })}
+            />
+            Integração WhatsApp Business API (requer provedor configurado)
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="px-4 py-2 rounded-lg bg-[#F96302] hover:bg-orange-600 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+        >
+          {busy ? 'Salvando...' : 'Salvar Parâmetros'}
+        </button>
+      </form>
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 font-bold text-sm">
+          Alertas Registrados ({alerts.length})
+        </div>
+        <div className="divide-y divide-slate-100">
+          {alerts.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 text-sm">Nenhum alerta ativo no momento.</div>
+          ) : (
+            alerts.map((a) => (
+              <div key={a.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        a.severity === 'VERMELHO'
+                          ? 'bg-red-100 text-red-800'
+                          : a.severity === 'AMARELO'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {a.severity}
+                    </span>
+                    <span className="text-xs font-mono text-slate-500">{a.alertType}</span>
+                    <span className="text-xs font-semibold text-slate-700">[{a.status}]</span>
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 mt-1">{a.title}</div>
+                  <div className="text-xs text-slate-600">{a.message}</div>
+                </div>
+                {a.status !== 'RESOLVIDO' && (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updateAlertStatus(a.id, 'RECONHECIDO')}
+                      className="px-2.5 py-1.5 rounded bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+                    >
+                      Reconhecer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateAlertStatus(a.id, 'RESOLVIDO')}
+                      className="px-2.5 py-1.5 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Resolver
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </AppShell>
+  );
+}
