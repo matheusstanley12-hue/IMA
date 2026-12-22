@@ -7,15 +7,20 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Bell,
   Building2,
+  Calendar,
+  ChevronDown,
   ClipboardList,
   Factory,
   FileText,
+  Home,
   LogOut,
   Menu,
   ShieldCheck,
   Smartphone,
   TrendingUp,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -37,17 +42,30 @@ export function AppShell({
   title,
   subtitle,
   actions,
+  compact = false,
+  layout = 'topnav',
+  navPreset = 'dashboard',
+  alertCount = 0,
+  onHomeClick,
+  topNavServiceActions,
   children,
 }: {
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  compact?: boolean;
+  layout?: 'sidebar' | 'topnav';
+  navPreset?: 'assets' | 'dashboard';
+  alertCount?: number;
+  onHomeClick?: () => void;
+  topNavServiceActions?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const [session, setSessionState] = useState<StoredSession | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState<'indicadores' | 'planejamento' | 'servicos' | 'user' | null>(null);
 
   useEffect(() => {
     const s = getSession();
@@ -75,6 +93,399 @@ export function AppShell({
     );
   }
 
+  if (layout === 'topnav') {
+    return (
+      <div
+        className="min-h-screen flex flex-col bg-[#EDF2F7] text-slate-900"
+        onClick={() => openDropdown && setOpenDropdown(null)}
+      >
+        {/* Full-Width Dark Navy Top Header Bar — Exact 1:1 Match to Reference */}
+        <header className="h-[60px] bg-gradient-to-r from-[#041F3E] via-[#082E58] to-[#052345] text-white px-4 sm:px-5 flex items-center justify-between border-b border-[#03162D] shadow-sm sticky top-0 z-30">
+          {/* Left Branding: Official Proflux | Official IMA | Title & Subtitle */}
+          <div className="flex items-center min-w-0">
+            {/* Proflux Logo */}
+            <Link href="/app" className="flex items-center shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-proflux.png"
+                alt="Proflux Tecnologia"
+                className="h-[34px] w-auto object-contain select-none"
+              />
+            </Link>
+
+            <span className="hidden sm:block h-8 w-px bg-white/20 mx-3.5 shrink-0" />
+
+            {/* IMA Equipamentos Industriais Logo */}
+            <Link href="/app" className="hidden sm:flex items-center shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-ima.png"
+                alt="IMA Equipamentos Industriais"
+                className="h-[34px] w-auto object-contain select-none"
+              />
+            </Link>
+
+            <span className="hidden md:block h-8 w-px bg-white/20 mx-3.5 shrink-0" />
+
+            {/* Title & Subtitle */}
+            <div className="hidden md:flex flex-col min-w-0">
+              <h1 className="text-[16.5px] font-bold text-white leading-tight truncate">
+                {title}
+              </h1>
+              {subtitle && (
+                <p className="text-[12px] text-[#C2D6EC] leading-tight truncate">
+                  {subtitle}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Right Navigation Links */}
+          {navPreset === 'dashboard' ? (
+            <div className="flex items-center gap-2 sm:gap-3 text-[11px] font-semibold">
+              <Link
+                href="/app"
+                className={`flex flex-col items-center justify-center px-3.5 py-1.5 rounded-lg transition ${
+                  pathname === '/app'
+                    ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
+                    : 'text-white/85 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Home className="w-[18px] h-[18px] mb-0.5 fill-current" />
+                <span>Dashboard</span>
+              </Link>
+
+              <Link
+                href="/app/cadastros"
+                className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-lg transition ${
+                  pathname === '/app/cadastros'
+                    ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
+                    : 'text-white/85 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <BarChart3 className="w-[18px] h-[18px] mb-0.5" />
+                <span>Ativos</span>
+              </Link>
+
+              {/* Serviços Dropdown */}
+              <div
+                className="relative"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenDropdown((v) => (v === 'servicos' ? null : 'servicos'));
+                }}
+              >
+                <button
+                  type="button"
+                  className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                    pathname !== '/app' && pathname !== '/app/cadastros'
+                      ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
+                      : 'text-white/85 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Wrench className="w-[18px] h-[18px] mb-0.5" />
+                  <span>Serviços</span>
+                </button>
+                {openDropdown === 'servicos' && (
+                  <div className="absolute right-0 top-12 w-60 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-1.5 text-xs z-50">
+                    {topNavServiceActions && (
+                      <>
+                        <div onClick={() => setOpenDropdown(null)}>{topNavServiceActions}</div>
+                        <div className="my-1 border-t border-slate-100" />
+                      </>
+                    )}
+                    <Link href="/app/ordens" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <Wrench className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Ordens de Serviço
+                    </Link>
+                    <Link href="/app/confiabilidade" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <Activity className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Engenharia de Confiabilidade
+                    </Link>
+                    <Link href="/app/alertas" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                      Alertas Inteligentes
+                    </Link>
+                    <Link href="/app/parque" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <Factory className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Parque Instalado
+                    </Link>
+                    <Link href="/app/comercial" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <TrendingUp className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Inteligência Comercial
+                    </Link>
+                    <Link href="/app/relatorios" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <FileText className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Relatórios Técnicos (PDF)
+                    </Link>
+                    <Link href="/app/formularios" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <ClipboardList className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Formulários & Acessos
+                    </Link>
+                    <Link href="/campo" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold text-sky-700">
+                      <Smartphone className="w-3.5 h-3.5" />
+                      App Campo (Offline)
+                    </Link>
+                  </div>
+                )}
+              </div>
+
+              <Link
+                href={session.user.role === 'ADMIN' ? '/portal' : '/app/cadastros'}
+                className="flex flex-col items-center justify-center px-3 py-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/10 transition"
+              >
+                <Users className="w-[18px] h-[18px] mb-0.5" />
+                <span>Clientes</span>
+              </Link>
+
+              {/* User Avatar + Chevron */}
+              <div
+                className="relative pl-1"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenDropdown((v) => (v === 'user' ? null : 'user'));
+                }}
+              >
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-white hover:text-sky-200 transition cursor-pointer"
+                >
+                  <span className="w-8 h-8 rounded-full bg-white text-[#082C54] inline-flex items-center justify-center shadow-sm">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="12" cy="8.5" r="4" />
+                      <path d="M5 19.5C5.8 15.8 8.5 14 12 14C15.5 14 18.2 15.8 19 19.5H5Z" />
+                    </svg>
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-white/85" />
+                </button>
+
+                {openDropdown === 'user' && (
+                  <div className="absolute right-0 top-11 w-60 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-2 text-xs z-50">
+                    <div className="px-3.5 py-2 border-b border-slate-100">
+                      <div className="font-bold text-slate-900 truncate">{session.user.name}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{session.user.email}</div>
+                    </div>
+                    {session.user.role === 'ADMIN' && (
+                      <Link
+                        href="/portal"
+                        className="flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 font-semibold text-emerald-700"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Visualizar Portal do Cliente
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-red-50 font-semibold text-red-600 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Sair da Plataforma
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-4 lg:gap-6 text-[13px] font-medium">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onHomeClick) onHomeClick();
+                  else router.push('/app');
+                }}
+                className="inline-flex items-center gap-1.5 text-white/95 hover:text-sky-200 transition cursor-pointer"
+              >
+                <Home className="w-4 h-4 fill-white/90 text-white" />
+                <span>Início</span>
+              </button>
+
+            {/* Indicadores Dropdown */}
+            <div
+              className="relative"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenDropdown((v) => (v === 'indicadores' ? null : 'indicadores'));
+              }}
+            >
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 text-white/95 hover:text-sky-200 transition cursor-pointer"
+              >
+                <BarChart3 className="w-4 h-4" />
+                <span>Indicadores</span>
+              </button>
+              {openDropdown === 'indicadores' && (
+                <div className="absolute right-0 top-9 w-56 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-1.5 text-xs z-50">
+                  <Link href="/app" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <BarChart3 className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Dashboard Operacional
+                  </Link>
+                  <Link href="/app/confiabilidade" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <Activity className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Engenharia de Confiabilidade
+                  </Link>
+                  <Link href="/app/parque" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <Factory className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Parque Instalado
+                  </Link>
+                  <Link href="/app/comercial" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <TrendingUp className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Inteligência Comercial
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {/* Planejamento Dropdown */}
+            <div
+              className="relative"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenDropdown((v) => (v === 'planejamento' ? null : 'planejamento'));
+              }}
+            >
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 text-white/95 hover:text-sky-200 transition cursor-pointer"
+              >
+                <Calendar className="w-4 h-4" />
+                <span>Planejamento</span>
+              </button>
+              {openDropdown === 'planejamento' && (
+                <div className="absolute right-0 top-9 w-56 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-1.5 text-xs z-50">
+                  <Link href="/app/ordens" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <Wrench className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Ordens de Serviço
+                  </Link>
+                  <Link href="/app/alertas" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                    Alertas Inteligentes
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {/* Serviços Dropdown */}
+            <div
+              className="relative"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenDropdown((v) => (v === 'servicos' ? null : 'servicos'));
+              }}
+            >
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 text-white/95 hover:text-sky-200 transition cursor-pointer"
+              >
+                <Wrench className="w-4 h-4" />
+                <span>Serviços</span>
+              </button>
+              {openDropdown === 'servicos' && (
+                <div className="absolute right-0 top-9 w-60 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-1.5 text-xs z-50">
+                  {topNavServiceActions && (
+                    <>
+                      <div onClick={() => setOpenDropdown(null)}>{topNavServiceActions}</div>
+                      <div className="my-1 border-t border-slate-100" />
+                    </>
+                  )}
+                  <Link href="/app/relatorios" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <FileText className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Relatórios Técnicos (PDF)
+                  </Link>
+                  <Link href="/app/formularios" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <ClipboardList className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Formulários & Acessos
+                  </Link>
+                  <Link href="/campo" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold text-sky-700">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    App Campo (Offline)
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {/* Notification Bell (shown with badge when alertCount > 0, or subtle link to Alertas) */}
+            {alertCount > 0 && (
+              <Link
+                href="/app/alertas"
+                title="Alertas Inteligentes"
+                className="relative text-white/95 hover:text-sky-200 transition"
+              >
+                <Bell className="w-4 h-4 fill-white/90" />
+                <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center leading-none">
+                  {alertCount}
+                </span>
+              </Link>
+            )}
+
+            {/* User Avatar + Chevron */}
+            <div
+              className="relative"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenDropdown((v) => (v === 'user' ? null : 'user'));
+              }}
+            >
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-white hover:text-sky-200 transition cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-white text-[#082C54] inline-flex items-center justify-center">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="8.5" r="4" />
+                    <path d="M5 19.5C5.8 15.8 8.5 14 12 14C15.5 14 18.2 15.8 19 19.5H5Z" />
+                  </svg>
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-white/85" />
+              </button>
+
+              {openDropdown === 'user' && (
+                <div className="absolute right-0 top-10 w-60 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-2 text-xs z-50">
+                  <div className="px-3.5 py-2 border-b border-slate-100">
+                    <div className="font-bold text-slate-900 truncate">{session.user.name}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{session.user.email}</div>
+                  </div>
+                  {session.user.role === 'ADMIN' && (
+                    <Link
+                      href="/portal"
+                      className="flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 font-semibold text-emerald-700"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Visualizar Portal do Cliente
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-red-50 font-semibold text-red-600 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sair da Plataforma
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          )}
+        </header>
+
+        <main className="flex-1 p-2.5 sm:p-3 w-full max-w-[1920px] mx-auto">
+          {actions && (
+            <div className="mb-3 bg-white rounded-xl border border-slate-200/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+              <div className="text-xs font-semibold text-slate-600">
+                <strong className="text-slate-900">{title}</strong>
+                {subtitle ? <span className="ml-2 text-slate-500 font-normal">— {subtitle}</span> : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">{actions}</div>
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
       {/* Mobile Overlay */}
@@ -92,22 +503,13 @@ export function AppShell({
         }`}
       >
         <div className="h-16 px-5 flex items-center justify-between border-b border-slate-800/80">
-          <Link href="/app" className="flex items-center gap-2.5">
-            <svg width="32" height="32" viewBox="0 0 100 100" fill="none" className="shrink-0">
-              <circle cx="50" cy="50" r="46" fill="#F96302" />
-              <path d="M23 23 C38 30 62 30 77 23 L77 77 C62 70 38 70 23 77 Z" fill="#002D6B" />
-            </svg>
-            <div className="flex flex-col leading-none">
-              <div className="flex items-start">
-                <span className="text-[22px] font-black tracking-[0.06em] text-white leading-[0.9]">
-                  IMA
-                </span>
-                <span className="text-[8px] font-bold text-slate-300 ml-0.5">®</span>
-              </div>
-              <span className="text-[7.5px] font-semibold uppercase tracking-[0.14em] text-slate-300 mt-1">
-                EQUIPAMENTOS INDUSTRIAIS
-              </span>
-            </div>
+          <Link href="/app" className="flex items-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo-ima.png"
+              alt="IMA Equipamentos Industriais"
+              className="h-9 w-auto object-contain select-none"
+            />
           </Link>
           <button
             type="button"
@@ -205,7 +607,15 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 p-5 sm:p-6 max-w-[1600px] w-full mx-auto">{children}</main>
+        <main
+          className={
+            compact
+              ? 'flex-1 p-3 sm:p-3.5 max-w-[1800px] w-full mx-auto'
+              : 'flex-1 p-5 sm:p-6 max-w-[1600px] w-full mx-auto'
+          }
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

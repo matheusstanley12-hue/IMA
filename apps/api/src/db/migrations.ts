@@ -407,6 +407,9 @@ CREATE TABLE IF NOT EXISTS commercial_opportunities (
 );
 CREATE INDEX IF NOT EXISTS opps_client_idx ON commercial_opportunities(client_id);
 CREATE INDEX IF NOT EXISTS opps_status_idx ON commercial_opportunities(status);
+
+ALTER TABLE tags ADD COLUMN IF NOT EXISTS technical_specs_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE alert_parameters ADD COLUMN IF NOT EXISTS cost_config_json JSONB NOT NULL DEFAULT '{}'::jsonb;
 `;
 
 export async function runMigrations(ctx: DatabaseContext): Promise<void> {

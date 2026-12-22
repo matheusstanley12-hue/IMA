@@ -139,12 +139,14 @@ export default function ClientPortalPage() {
               Voltar ao Painel
             </Link>
           )}
-          <svg width="32" height="32" viewBox="0 0 100 100" fill="none" className="shrink-0">
-            <circle cx="50" cy="50" r="46" fill="#F96302" />
-            <path d="M23 23 C38 30 62 30 77 23 L77 77 C62 70 38 70 23 77 Z" fill="#002D6B" />
-          </svg>
-          <div>
-            <div className="text-sm font-bold tracking-wide">PORTAL DO CLIENTE — IMA</div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-ima.png"
+            alt="IMA Equipamentos Industriais"
+            className="h-8 w-auto object-contain select-none shrink-0"
+          />
+          <div className="border-l border-slate-700 pl-3">
+            <div className="text-sm font-bold tracking-wide">PORTAL DO CLIENTE</div>
             <div className="text-xs text-slate-400">
               {data ? `${data.client.tradeName} (CNPJ ${data.client.cnpj})` : 'Ambiente Exclusivo Isolado'}
             </div>

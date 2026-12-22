@@ -17,6 +17,7 @@ import { registerAlertRoutes } from './routes/alerts.js';
 import { registerCommercialRoutes } from './routes/commercial.js';
 import { registerReportRoutes } from './routes/reports.js';
 import { registerPortalRoutes } from './routes/portal.js';
+import { registerExecutiveDashboardRoutes } from './routes/executive-dashboard.js';
 
 export async function buildApp(dbCtx: DatabaseContext): Promise<FastifyInstance> {
   await runMigrations(dbCtx);
@@ -81,6 +82,7 @@ export async function buildApp(dbCtx: DatabaseContext): Promise<FastifyInstance>
   await registerCommercialRoutes(app, dbCtx.db);
   await registerReportRoutes(app, dbCtx.db);
   await registerPortalRoutes(app, dbCtx.db);
+  await registerExecutiveDashboardRoutes(app, dbCtx.db);
 
   return app;
 }

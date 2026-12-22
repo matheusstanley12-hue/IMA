@@ -178,8 +178,13 @@ async function processSingleActivity(
   const thresholds = await getAlertThresholds(db);
 
   // 6. Blade Replacement Lifecycle Management (Close old cycle, open new cycle)
-  if (data.activityType === 'SUBSTITUICAO_LAMINA' && data.bladeReplacement) {
+  if (
+    (data.activityType === 'SUBSTITUICAO_LAMINA' || data.activityType === 'TROCA_COMPONENTE') &&
+    data.bladeReplacement
+  ) {
     const rep = data.bladeReplacement;
+    const isScheduledReplacement =
+      !rep.failureMode || /programad|preventiv|desgaste\s*normal/i.test(rep.failureMode);
     const activeBlades = await db
       .select()
       .from(components)
@@ -205,7 +210,7 @@ async function processSingleActivity(
         .update(components)
         .set({
           removedAt: finishedAt,
-          status: rep.failureMode ? 'FALHA' : 'SUBSTITUIDO',
+          status: isScheduledReplacement ? 'SUBSTITUIDO' : 'FALHA',
           failureMode: rep.failureMode ?? null,
           calendarDays: lifespan.calendarDays,
           recordedOperatingHours:
@@ -248,6 +253,8 @@ async function processSingleActivity(
       cycleNumber: nextCycle,
       installedAt: finishedAt,
       expectedLifeHours: rep.expectedLifeHours ?? eqRow?.expectedBladeLifeHours ?? null,
+      initialThicknessMm: 100,
+      currentThicknessMm: 100,
       remainingConditionPercent: 100,
       status: 'ATIVO',
     });

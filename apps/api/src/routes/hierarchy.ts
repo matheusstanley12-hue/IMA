@@ -12,6 +12,7 @@ import {
 } from '@proflux/shared';
 import type { AppDatabase } from '../db/index.js';
 import {
+  alerts,
   areas,
   clients,
   components,
@@ -20,6 +21,7 @@ import {
   operationalUnits,
   subareas,
   tags,
+  technicalReports,
 } from '../db/schema.js';
 import {
   canAccessClient,
@@ -717,6 +719,178 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
   );
 
   app.patch(
+    '/api/tags/:id',
+    { preHandler: [requirePermission('hierarchy:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const body = request.body as Record<string, unknown>;
+      const [existing] = await db.select().from(tags).where(eq(tags.id, id));
+      if (!existing) return reply.code(404).send({ error: 'TAG não encontrada.' });
+
+      const [updated] = await db
+        .update(tags)
+        .set({
+          code: typeof body.code === 'string' && body.code.trim() ? body.code.trim() : existing.code,
+          name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name,
+          conveyorName:
+            typeof body.conveyorName === 'string' && body.conveyorName.trim()
+              ? body.conveyorName.trim()
+              : existing.conveyorName,
+          conveyorLengthMeters:
+            body.conveyorLengthMeters !== undefined
+              ? (body.conveyorLengthMeters as number | null)
+              : existing.conveyorLengthMeters,
+          beltWidthMm:
+            body.beltWidthMm !== undefined ? (body.beltWidthMm as number | null) : existing.beltWidthMm,
+          beltSpeedMs:
+            body.beltSpeedMs !== undefined ? (body.beltSpeedMs as number | null) : existing.beltSpeedMs,
+          transportedMaterial:
+            body.transportedMaterial !== undefined
+              ? (body.transportedMaterial as string | null)
+              : existing.transportedMaterial,
+          dailyOperatingHours:
+            body.dailyOperatingHours !== undefined
+              ? (body.dailyOperatingHours as number | null)
+              : existing.dailyOperatingHours,
+          beltCondition:
+            typeof body.beltCondition === 'string' ? body.beltCondition : existing.beltCondition,
+          beltPreexistingDamage:
+            body.beltPreexistingDamage !== undefined
+              ? (body.beltPreexistingDamage as string | null)
+              : existing.beltPreexistingDamage,
+          technicalSpecsJson:
+            body.technicalSpecsJson && typeof body.technicalSpecsJson === 'object'
+              ? (body.technicalSpecsJson as Record<string, unknown>)
+              : existing.technicalSpecsJson,
+          updatedAt: new Date(),
+        })
+        .where(eq(tags.id, id))
+        .returning();
+
+      await writeAuditLog(db, {
+        userId: request.user.id,
+        userRole: request.user.role,
+        action: 'UPDATE_TAG',
+        entityType: 'TAG',
+        entityId: id,
+        clientId: existing.clientId,
+        before: existing,
+        after: updated,
+        ipAddress: request.ip,
+      });
+
+      return reply.send(updated);
+    }
+  );
+
+  app.get(
+    '/api/tags/:id/details',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const [tagRow] = await db.select().from(tags).where(eq(tags.id, id));
+      if (!tagRow) return reply.code(404).send({ error: 'TAG não encontrada.' });
+
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, tagRow.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado a esta TAG.' });
+      }
+
+      const posOrder: Record<string, number> = {
+        PRIMARIO: 1,
+        SECUNDARIO: 2,
+        TERCIARIO: 3,
+        RETORNO_V: 4,
+        RETORNO_DIAGONAL: 5,
+        OUTRO: 6,
+      };
+      const eqRowsRaw = await db
+        .select()
+        .from(equipments)
+        .where(eq(equipments.tagId, id));
+      const eqRows = [...eqRowsRaw].sort(
+        (a, b) =>
+          (posOrder[a.scraperPosition ?? 'OUTRO'] ?? 9) -
+            (posOrder[b.scraperPosition ?? 'OUTRO'] ?? 9) ||
+          a.model.localeCompare(b.model)
+      );
+
+      const eqIds = eqRows.map((e) => e.id);
+      const [compRows, actRows, reportRows, alertRows] = await Promise.all([
+        eqIds.length > 0
+          ? db
+              .select()
+              .from(components)
+              .where(inArray(components.equipmentId, eqIds))
+              .orderBy(desc(components.cycleNumber), desc(components.installedAt))
+          : Promise.resolve([]),
+        db
+          .select()
+          .from(fieldActivities)
+          .where(eq(fieldActivities.tagId, id))
+          .orderBy(desc(fieldActivities.startedAt)),
+        eqIds.length > 0
+          ? db
+              .select()
+              .from(technicalReports)
+              .where(inArray(technicalReports.equipmentId, eqIds))
+              .orderBy(desc(technicalReports.createdAt))
+          : Promise.resolve([]),
+        eqIds.length > 0
+          ? db
+              .select()
+              .from(alerts)
+              .where(inArray(alerts.equipmentId, eqIds))
+              .orderBy(desc(alerts.createdAt))
+          : Promise.resolve([]),
+      ]);
+
+      const eqMap = new Map(eqRows.map((e) => [e.id, `${e.equipmentType} – ${e.model}`]));
+
+      const enrichAct = (a: (typeof actRows)[number]) => ({
+        ...a,
+        equipmentLabel: eqMap.get(a.equipmentId) ?? '-',
+      });
+
+      return {
+        tag: tagRow,
+        equipments: eqRows,
+        components: compRows.map((c) => ({
+          ...c,
+          equipmentLabel: eqMap.get(c.equipmentId) ?? '-',
+        })),
+        reports: reportRows.map((r) => ({
+          ...r,
+          equipmentLabel: eqMap.get(r.equipmentId) ?? '-',
+        })),
+        alerts: alertRows.map((al) => ({
+          ...al,
+          equipmentLabel: al.equipmentId ? eqMap.get(al.equipmentId) ?? '-' : '-',
+        })),
+        histories: {
+          replacements: actRows
+            .filter(
+              (a) =>
+                a.activityType === 'SUBSTITUICAO_LAMINA' || a.activityType === 'TROCA_COMPONENTE'
+            )
+            .map(enrichAct),
+          inspections: actRows.filter((a) => a.activityType === 'INSPECAO').map(enrichAct),
+          installations: actRows
+            .filter(
+              (a) =>
+                a.activityType === 'INSTALACAO_RASPADOR' ||
+                a.activityType === 'INSTALACAO_EQUIPAMENTO'
+            )
+            .map(enrichAct),
+          occurrences: actRows
+            .filter((a) => a.activityType === 'REGISTRO_OCORRENCIA')
+            .map(enrichAct),
+        },
+      };
+    }
+  );
+
+  app.patch(
     '/api/equipments/:id',
     { preHandler: [requirePermission('equipment:write')] },
     async (request, reply) => {
@@ -769,6 +943,120 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       const { id } = request.params as { id: string };
       await db.delete(components).where(eq(components.id, id));
       return reply.send({ deleted: true });
+    }
+  );
+
+  // ---------------- FULL ASSET TREE (TENANT-ISOLATED) ----------------
+  app.get(
+    '/api/hierarchy/tree',
+    { preHandler: [requirePermission('hierarchy:read')] },
+    async (request) => {
+      const scope = await resolveUserScope(db, request.user);
+
+      const clientList = scope.unrestricted
+        ? await db.select().from(clients).orderBy(clients.tradeName)
+        : scope.clientIds.length > 0
+          ? await db
+              .select()
+              .from(clients)
+              .where(inArray(clients.id, scope.clientIds))
+              .orderBy(clients.tradeName)
+          : [];
+
+      const allowedClientIds = clientList.map((c) => c.id);
+      if (allowedClientIds.length === 0) {
+        return {
+          clients: [],
+          units: [],
+          areas: [],
+          subareas: [],
+          tags: [],
+          equipments: [],
+          components: [],
+          openAlertCountsByEquipment: {},
+        };
+      }
+
+      const unitConditions = [inArray(operationalUnits.clientId, allowedClientIds)];
+      if (!scope.unrestricted && scope.unitIds.length > 0) {
+        unitConditions.push(inArray(operationalUnits.id, scope.unitIds));
+      }
+      const unitList = await db
+        .select()
+        .from(operationalUnits)
+        .where(and(...unitConditions))
+        .orderBy(operationalUnits.code, operationalUnits.name);
+
+      const unitIds = unitList.map((u) => u.id);
+
+      const areaConditions = unitIds.length > 0 ? [inArray(areas.unitId, unitIds)] : [];
+      if (!scope.unrestricted && scope.areaIds.length > 0) {
+        areaConditions.push(inArray(areas.id, scope.areaIds));
+      }
+      const areaList =
+        unitIds.length > 0
+          ? await db
+              .select()
+              .from(areas)
+              .where(and(...areaConditions))
+              .orderBy(areas.code, areas.name)
+          : [];
+      const areaIds = areaList.map((a) => a.id);
+
+      const [subareaList, tagList, eqList, compList, openAlertList] = await Promise.all([
+        areaIds.length > 0
+          ? db
+              .select()
+              .from(subareas)
+              .where(inArray(subareas.areaId, areaIds))
+              .orderBy(subareas.level, subareas.code, subareas.name)
+          : Promise.resolve([]),
+        areaIds.length > 0
+          ? db.select().from(tags).where(inArray(tags.areaId, areaIds)).orderBy(tags.code)
+          : Promise.resolve([]),
+        areaIds.length > 0
+          ? db
+              .select()
+              .from(equipments)
+              .where(inArray(equipments.areaId, areaIds))
+              .orderBy(equipments.model)
+          : Promise.resolve([]),
+        db
+          .select()
+          .from(components)
+          .where(inArray(components.clientId, allowedClientIds))
+          .orderBy(desc(components.cycleNumber)),
+        db
+          .select({ equipmentId: alerts.equipmentId })
+          .from(alerts)
+          .where(and(inArray(alerts.clientId, allowedClientIds), eq(alerts.status, 'ABERTO'))),
+      ]);
+
+      const filteredEqs =
+        !scope.unrestricted && scope.equipmentIds.length > 0
+          ? eqList.filter((e) => scope.equipmentIds.includes(e.id))
+          : eqList;
+
+      const eqIdSet = new Set(filteredEqs.map((e) => e.id));
+      const filteredComps = compList.filter((c) => eqIdSet.has(c.equipmentId));
+
+      const openAlertCountsByEquipment: Record<string, number> = {};
+      for (const a of openAlertList) {
+        if (!a.equipmentId || !eqIdSet.has(a.equipmentId)) continue;
+        openAlertCountsByEquipment[a.equipmentId] =
+          (openAlertCountsByEquipment[a.equipmentId] ?? 0) + 1;
+      }
+
+      return {
+        clients: clientList,
+        units: unitList,
+        areas: areaList,
+        subareas: subareaList,
+        tags: tagList,
+        equipments: filteredEqs,
+        components: filteredComps,
+        openAlertCountsByEquipment,
+      };
     }
   );
 

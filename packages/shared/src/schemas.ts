@@ -88,6 +88,7 @@ export const createTagSchema = z.object({
   dailyOperatingHours: z.number().min(0).max(24).nullable().optional(),
   beltCondition: z.enum(OPERATIONAL_CONDITIONS).default('NORMAL'),
   beltPreexistingDamage: z.string().max(500).nullable().optional(),
+  technicalSpecsJson: z.record(z.unknown()).optional(),
 });
 
 export const createEquipmentSchema = z.object({

@@ -450,6 +450,14 @@ test('Proflux API full end-to-end industrial workflow, security, and regression 
     assert.equal((await app.inject({ method: 'GET', url: '/api/field/offline-bundle', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'GET', url: '/api/audit-logs', headers: adminHeaders })).statusCode, 200);
     assert.equal((await app.inject({ method: 'GET', url: '/api/users/executors', headers: adminHeaders })).statusCode, 200);
+    const treeRes = await app.inject({ method: 'GET', url: '/api/hierarchy/tree', headers: adminHeaders });
+    assert.equal(treeRes.statusCode, 200);
+    assert.ok(Array.isArray(treeRes.json().clients));
+    assert.ok(Array.isArray(treeRes.json().equipments));
+    const treeClientB = await app.inject({ method: 'GET', url: '/api/hierarchy/tree', headers: clientBHeaders });
+    assert.equal(treeClientB.statusCode, 200);
+    assert.equal(treeClientB.json().clients.length, 1);
+    assert.equal(treeClientB.json().clients[0].id, clientB.id);
 
     const actId = sync1.json().results[0].activity.id as string;
     const actDetailRes = await app.inject({ method: 'GET', url: `/api/activities/${actId}`, headers: adminHeaders });
@@ -525,6 +533,97 @@ test('Proflux API full end-to-end industrial workflow, security, and regression 
     const tplRes = await app.inject({ method: 'GET', url: '/api/hierarchy/import-template', headers: adminHeaders });
     assert.equal(tplRes.statusCode, 200);
     assert.equal(tplRes.rawPayload.subarray(0, 2).toString('utf8'), 'PK');
+
+    // 10b. Executive Dashboard KPIs, cost config persistence & tenant isolation
+    const costPutRes = await app.inject({
+      method: 'PUT',
+      url: '/api/dashboard/cost-config',
+      headers: adminHeaders,
+      payload: {
+        defaultBladePriceBrl: 450,
+        bladePriceByModel: { PC10: 500 },
+        referenceLifeHoursByType: { Raspador: 1000 },
+      },
+    });
+    assert.equal(costPutRes.statusCode, 200);
+    assert.equal(costPutRes.json().config.defaultBladePriceBrl, 450);
+
+    const execAdminRes = await app.inject({
+      method: 'GET',
+      url: '/api/dashboard/executive?period=6m',
+      headers: adminHeaders,
+    });
+    assert.equal(execAdminRes.statusCode, 200);
+    const execAdmin = execAdminRes.json();
+    assert.ok(execAdmin.kpis.transportadores >= 1);
+    assert.ok(execAdmin.kpis.componentesIma >= 1);
+    assert.equal(execAdmin.costConfig.defaultBladePriceBrl, 450);
+
+    // Client B cannot filter by Client A
+    const execCrossRes = await app.inject({
+      method: 'GET',
+      url: `/api/dashboard/executive?clientId=${clientA.id}`,
+      headers: clientBHeaders,
+    });
+    assert.equal(execCrossRes.statusCode, 403);
+
+    // Filter options stay complete for instant frontend cascading even when clientId filter is active
+    const execFilteredRes = await app.inject({
+      method: 'GET',
+      url: `/api/dashboard/executive?period=6m&clientId=${clientA.id}`,
+      headers: adminHeaders,
+    });
+    assert.equal(execFilteredRes.statusCode, 200);
+    assert.ok(execFilteredRes.json().filters.clients.length >= 2);
+    assert.ok(execFilteredRes.json().filters.units.length >= 1);
+    assert.ok(execFilteredRes.json().filters.areas.every((a: { clientId?: string }) => typeof a.clientId === 'string'));
+
+    // Filtering by componentType updates transportadores/empresas/unidades KPIs accurately
+    const execMissingCompRes = await app.inject({
+      method: 'GET',
+      url: '/api/dashboard/executive?period=6m&componentType=INEXISTENTE',
+      headers: adminHeaders,
+    });
+    assert.equal(execMissingCompRes.statusCode, 200);
+    assert.equal(execMissingCompRes.json().kpis.transportadores, 0);
+    assert.equal(execMissingCompRes.json().kpis.componentesIma, 0);
+    assert.equal(execMissingCompRes.json().kpis.empresas, 0);
+
+    // Scheduled replacement via TROCA_COMPONENTE closes cycle with SUBSTITUIDO (not FALHA)
+    const scheduledSwapRes = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers: adminHeaders,
+      payload: {
+        clientId: clientA.id,
+        unitId: unitA.id,
+        areaId: areaA.id,
+        tagId: tagA.id,
+        equipmentId: eqA.id,
+        activityType: 'TROCA_COMPONENTE',
+        startedAt: new Date(Date.now() - 3600_000).toISOString(),
+        finishedAt: new Date().toISOString(),
+        remainingConditionPercent: 0,
+        operatingHoursAtEvent: 1200,
+        bladeReplacement: {
+          failureMode: 'Programada',
+          operatingHoursAchieved: 1200,
+          newModel: 'LAM-PU-1200-V2',
+          newQuantity: 6,
+          expectedLifeHours: 1400,
+        },
+      },
+    });
+    assert.equal(scheduledSwapRes.statusCode, 201);
+    const histAfterSwap = await app.inject({
+      method: 'GET',
+      url: `/api/equipments/${eqA.id}/history`,
+      headers: adminHeaders,
+    });
+    assert.equal(histAfterSwap.statusCode, 200);
+    const compsAfter = histAfterSwap.json().components as Array<{ status: string; failureMode: string | null; initialThicknessMm: number | null }>;
+    assert.ok(compsAfter.some((c) => c.failureMode === 'Programada' && c.status === 'SUBSTITUIDO'));
+    assert.ok(compsAfter.some((c) => c.status === 'ATIVO' && c.initialThicknessMm === 100));
 
     // 11. Deleting client cascades cleanly across all linked tables without FK errors
     const delClientRes = await app.inject({

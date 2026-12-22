@@ -509,8 +509,14 @@ export default function CampoOfflinePage() {
             <ArrowLeft className="w-4 h-4" />
             Voltar
           </Link>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-ima.png"
+            alt="IMA Equipamentos Industriais"
+            className="h-7 w-auto object-contain select-none hidden sm:block shrink-0"
+          />
           <div>
-            <div className="text-sm font-bold">IMA — APP CAMPO OFFLINE</div>
+            <div className="text-sm font-bold">APP CAMPO OFFLINE</div>
             <div className="text-[11px] text-slate-400">
               Execução Industrial com Checklist Versionado, Assinatura e Auto-Sync
             </div>

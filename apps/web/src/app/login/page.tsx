@@ -18,91 +18,26 @@ import { apiFetch, setSession, type StoredSession } from '@/lib/api';
 
 function ProfluxLogo() {
   return (
-    <div className="flex items-center gap-3.5 select-none">
-      {/* Stylized Proflux "P" with blue flow waves */}
-      <svg
-        width="54"
-        height="48"
-        viewBox="0 0 64 56"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="shrink-0"
-      >
-        <defs>
-          <linearGradient id="pfSilver" x1="8" y1="4" x2="52" y2="52" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="55%" stopColor="#CBD5E1" />
-            <stop offset="100%" stopColor="#94A3B8" />
-          </linearGradient>
-          <linearGradient id="pfBlue" x1="2" y1="22" x2="40" y2="34" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#38BDF8" />
-            <stop offset="100%" stopColor="#2563EB" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M17 6H38C48.5 6 55 12.2 55 21.2C55 30.2 48.5 36.4 38 36.4H24.2L20.5 50H9.5L17 6ZM26.2 26.8H36.8C41.4 26.8 44.2 24.5 44.2 21.1C44.2 17.7 41.4 15.6 36.8 15.6H28.3L26.2 26.8Z"
-          fill="url(#pfSilver)"
-        />
-        <path
-          d="M4 25.5C11 20.8 21.5 20.5 33.5 23.8C24.2 24.4 15.8 26.3 8.5 30.5L4 25.5Z"
-          fill="url(#pfBlue)"
-        />
-        <path
-          d="M6.5 32.8C13.5 28.4 23.2 27.9 35.5 30.2C26.4 31.2 18.2 33.4 11.2 37.5L6.5 32.8Z"
-          fill="#60A5FA"
-        />
-      </svg>
-
-      <div>
-        <div className="text-[28px] font-black tracking-[0.06em] leading-none">
-          <span className="text-white">PRO</span>
-          <span className="text-[#2B7FFF]">FLUX</span>
-        </div>
-        <div className="mt-1.5 flex items-center gap-2">
-          <span className="h-[1px] w-5 bg-slate-500/80" />
-          <span className="text-[10px] font-semibold tracking-[0.28em] text-slate-200 uppercase">
-            TECNOLOGIA
-          </span>
-          <span className="h-[1px] w-5 bg-slate-500/80" />
-        </div>
-      </div>
+    <div className="flex items-center select-none">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo-proflux.png"
+        alt="Proflux Tecnologia"
+        className="h-[58px] w-auto object-contain"
+      />
     </div>
   );
 }
 
 function ImaLogo() {
   return (
-    <div className="flex items-center justify-center gap-3.5 select-none">
-      {/* Official IMA Orange Circle with Deep Navy Spool/Concave Mark */}
-      <svg
-        width="54"
-        height="54"
-        viewBox="0 0 100 100"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="shrink-0"
-      >
-        <circle cx="50" cy="50" r="46" fill="#F96302" />
-        <path
-          d="M23 23 C38 30 62 30 77 23 L77 77 C62 70 38 70 23 77 Z"
-          fill="#002D6B"
-        />
-      </svg>
-
-      <div className="flex flex-col items-start">
-        <div className="flex items-start leading-none">
-          <span
-            className="text-[42px] font-black tracking-[0.04em] text-[#002D6B] leading-[0.9]"
-            style={{ fontStretch: 'expanded' }}
-          >
-            IMA
-          </span>
-          <span className="text-[11px] font-bold text-[#002D6B] ml-0.5 mt-0.5">®</span>
-        </div>
-        <span className="mt-1 text-[9.5px] font-bold tracking-[0.16em] text-[#002D6B] uppercase">
-          EQUIPAMENTOS INDUSTRIAIS
-        </span>
-      </div>
+    <div className="flex items-center justify-center select-none">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo-ima-dark.png"
+        alt="IMA Equipamentos Industriais"
+        className="h-[62px] w-auto object-contain"
+      />
     </div>
   );
 }
