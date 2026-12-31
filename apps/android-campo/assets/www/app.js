@@ -16,7 +16,7 @@
 
   var state = {
     online: true,
-    serverUrl: 'http://10.10.130.3:4000',
+    serverUrl: 'http://192.168.18.8:4000',
     token: '',
     user: null,
     lastSyncAt: '',
@@ -234,7 +234,7 @@
       pendingWoCount: 0,
       syncedCount: 0,
       errorCount: 0,
-      appVersion: '1.0.0'
+      appVersion: '1.0.1'
     };
   }
 
@@ -272,7 +272,7 @@
     } else {
       el('last-sync-info').textContent = 'Nenhum envio registrado ainda.';
     }
-    el('login-version').textContent = st.appVersion || '1.0.0';
+    el('login-version').textContent = st.appVersion || '1.0.1';
     updateConnectionBadge();
   }
 

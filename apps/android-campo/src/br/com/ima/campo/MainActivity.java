@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     private static final String APP_VERSION = "1.0.0";
-    private static final String DEFAULT_SERVER_URL = "http://10.10.130.3:4000";
+    private static final String DEFAULT_SERVER_URL = "http://192.168.18.8:4000";
 
     private static final int REQ_PERM_CAMERA = 1001;
     private static final int REQ_PERM_LOCATION = 1002;
