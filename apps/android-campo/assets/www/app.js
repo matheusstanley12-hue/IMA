@@ -341,9 +341,7 @@
     statusEl.style.color = '#475569';
     nativeRequest('GET', base + '/api/health', '', null).then(function (resp) {
       if (resp.ok) {
-        var data = parseJsonSafe(resp.body);
-        var dbMode = data.databaseMode || 'desconhecido';
-        statusEl.textContent = '✓ Conectado! Banco: ' + dbMode;
+        statusEl.textContent = '✓ Conectado ao servidor Proflux/IMA!';
         statusEl.style.color = '#15803D';
       } else if (resp.status === 0) {
         statusEl.textContent = '✗ Sem resposta do servidor (' + (resp.error || 'verifique Wi-Fi / URL') + ')';
@@ -442,7 +440,12 @@
         localStorage.setItem('ima_user', JSON.stringify(data.user));
       }
       enterApp();
-      fetchOfflineBundle(false);
+      fetchOfflineBundle(false).then(function () {
+        var st = getBridgeState();
+        if ((st.pendingCount || 0) + (st.pendingWoCount || 0) > 0) {
+          triggerSync(false);
+        }
+      });
     });
   }
 
@@ -556,10 +559,14 @@
 
   function populateWorkOrderOptions() {
     var cid = el('sel-client').value;
+    var uid = el('sel-unit').value;
+    var tid = el('sel-tag').value;
     var eid = el('sel-equipment').value;
     var openWos = (state.bundle.workOrders || []).filter(function (w) {
       if (w.status === 'CONCLUIDA' || w.status === 'CANCELADA') return false;
       if (cid && w.clientId !== cid) return false;
+      if (uid && w.unitId !== uid) return false;
+      if (tid && w.tagId !== tid) return false;
       if (eid && w.equipmentId && w.equipmentId !== eid) return false;
       return true;
     });
@@ -1228,8 +1235,16 @@
       if (interactive) showBanner('Sem conexão no momento. Seus registros continuam seguros na Fila.', 'warn');
       return;
     }
-    if (state.isSyncing) return;
+    if (state.isSyncing) {
+      // Safety watchdog: release stale lock after 90s so sync can never freeze permanently
+      if (state.syncStartedAt && Date.now() - state.syncStartedAt > 90000) {
+        state.isSyncing = false;
+      } else {
+        return;
+      }
+    }
     state.isSyncing = true;
+    state.syncStartedAt = Date.now();
     var reqId = nextId('sync');
     state.pendingSyncCallbacks[reqId] = function (summary) {
       if (!summary) return;
@@ -1240,8 +1255,11 @@
       } else {
         var sent = (summary.syncedActivities || 0) + (summary.syncedWorkOrders || 0);
         if (sent > 0 && summary.failed === 0) {
-          var rep = summary.lastReportCode ? ' Relatório: ' + summary.lastReportCode : '';
-          showBanner('✓ ' + sent + ' registro(s) atualizado(s) no sistema!' + rep, 'ok');
+          var meta = [];
+          if (summary.lastOrderNumber) meta.push('OS ' + summary.lastOrderNumber);
+          if (summary.lastReportCode) meta.push('Relatório ' + summary.lastReportCode);
+          var extra = meta.length ? ' (' + meta.join(' · ') + ')' : '';
+          showBanner('✓ ' + sent + ' registro(s) atualizado(s) no sistema!' + extra, 'ok');
           // Refresh offline bundle quietly so equipment % and WOs stay current
           fetchOfflineBundle(true);
         } else if (summary.failed > 0) {

@@ -1113,9 +1113,39 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     async (request) => {
       const scope = await resolveUserScope(db, request.user);
 
-      const clientList = scope.unrestricted
-        ? await db.select().from(clients).orderBy(clients.tradeName)
-        : scope.clientIds.length > 0
+      // Fast parallel path for unrestricted internal users (1 DB roundtrip instead of 4 sequential!)
+      if (scope.unrestricted) {
+        const [clientList, unitList, areaList, subareaList, tagList, eqList, compList, openAlertList] =
+          await Promise.all([
+            db.select().from(clients).orderBy(clients.tradeName),
+            db.select().from(operationalUnits).orderBy(operationalUnits.code, operationalUnits.name),
+            db.select().from(areas).orderBy(areas.code, areas.name),
+            db.select().from(subareas).orderBy(subareas.level, subareas.code, subareas.name),
+            db.select().from(tags).orderBy(tags.code),
+            db.select().from(equipments).orderBy(equipments.model),
+            db.select().from(components).orderBy(desc(components.cycleNumber)),
+            db.select({ equipmentId: alerts.equipmentId }).from(alerts).where(eq(alerts.status, 'ABERTO')),
+          ]);
+        const openAlertCountsByEquipment: Record<string, number> = {};
+        for (const a of openAlertList) {
+          if (!a.equipmentId) continue;
+          openAlertCountsByEquipment[a.equipmentId] =
+            (openAlertCountsByEquipment[a.equipmentId] ?? 0) + 1;
+        }
+        return {
+          clients: clientList,
+          units: unitList,
+          areas: areaList,
+          subareas: subareaList,
+          tags: tagList,
+          equipments: eqList,
+          components: compList,
+          openAlertCountsByEquipment,
+        };
+      }
+
+      const clientList =
+        scope.clientIds.length > 0
           ? await db
               .select()
               .from(clients)
@@ -1295,6 +1325,11 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       const scope = await resolveUserScope(db, request.user);
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+      if (rows.length > 2000) {
+        return reply.code(400).send({
+          error: 'Limite máximo excedido: importe no máximo 2.000 linhas por planilha.',
+        });
+      }
 
       const summary = {
         totalRows: rows.length,

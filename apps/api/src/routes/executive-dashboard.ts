@@ -141,19 +141,37 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
       const periodMs = now.getTime() - periodStart.getTime();
       const prevStart = new Date(periodStart.getTime() - periodMs);
 
-      // ---------- 1. Scoped hierarchy ----------
-      const allClients = scope.unrestricted
-        ? await db.select().from(clients)
-        : scope.clientIds.length > 0
-          ? await db.select().from(clients).where(inArray(clients.id, scope.clientIds))
-          : [];
+      // ---------- 1. Scoped hierarchy (parallelized for unrestricted users) ----------
+      const [allClients, paramsRow, preUnits, preAreas, preTags, preEqs, preComps, preOpps, preSales] =
+        scope.unrestricted
+          ? await Promise.all([
+              db.select().from(clients),
+              db.select().from(alertParameters).where(eq(alertParameters.key, 'DEFAULT')).limit(1).then((r) => r[0] ?? null),
+              db.select().from(operationalUnits),
+              db.select().from(areas),
+              db.select().from(tags),
+              db.select().from(equipments),
+              db.select().from(components),
+              db.select().from(commercialOpportunities),
+              db
+                .select({
+                  productModel: commercialSales.productModel,
+                  unitPriceBrl: commercialSales.unitPriceBrl,
+                  itemType: commercialSales.itemType,
+                })
+                .from(commercialSales),
+            ])
+          : await (async () => {
+              const [cl, pr] = await Promise.all([
+                scope.clientIds.length > 0
+                  ? db.select().from(clients).where(inArray(clients.id, scope.clientIds))
+                  : Promise.resolve([]),
+                db.select().from(alertParameters).where(eq(alertParameters.key, 'DEFAULT')).limit(1).then((r) => r[0] ?? null),
+              ]);
+              return [cl, pr, null, null, null, null, null, null, null] as const;
+            })();
       const allowedClientIds = allClients.map((c) => c.id);
 
-      const [paramsRow] = await db
-        .select()
-        .from(alertParameters)
-        .where(eq(alertParameters.key, 'DEFAULT'))
-        .limit(1);
       const greenMin = paramsRow?.greenMinPercent ?? 60;
       const yellowMin = paramsRow?.yellowMinPercent ?? 40;
       const costConfig = ((paramsRow?.costConfigJson as CostConfig) ?? {}) as CostConfig;
@@ -193,42 +211,58 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
         };
       }
 
-      const unitConditions = [inArray(operationalUnits.clientId, allowedClientIds)];
-      if (!scope.unrestricted && scope.unitIds.length > 0) {
-        unitConditions.push(inArray(operationalUnits.id, scope.unitIds));
-      }
-      const unitList = await db.select().from(operationalUnits).where(and(...unitConditions));
+      const unitList =
+        preUnits ??
+        (await db
+          .select()
+          .from(operationalUnits)
+          .where(
+            and(
+              inArray(operationalUnits.clientId, allowedClientIds),
+              ...(scope.unitIds.length > 0 ? [inArray(operationalUnits.id, scope.unitIds)] : [])
+            )
+          ));
       const unitIdsAll = unitList.map((u) => u.id);
 
-      const areaConditions = unitIdsAll.length > 0 ? [inArray(areas.unitId, unitIdsAll)] : [];
-      if (!scope.unrestricted && scope.areaIds.length > 0) {
-        areaConditions.push(inArray(areas.id, scope.areaIds));
-      }
       const areaList =
-        unitIdsAll.length > 0 ? await db.select().from(areas).where(and(...areaConditions)) : [];
+        preAreas ??
+        (unitIdsAll.length > 0
+          ? await db
+              .select()
+              .from(areas)
+              .where(
+                and(
+                  inArray(areas.unitId, unitIdsAll),
+                  ...(scope.areaIds.length > 0 ? [inArray(areas.id, scope.areaIds)] : [])
+                )
+              )
+          : []);
       const areaIdsAll = areaList.map((a) => a.id);
 
-      const [tagListAll, eqListAll, compListAll, oppList, salesList] = await Promise.all([
-        areaIdsAll.length > 0
-          ? db.select().from(tags).where(inArray(tags.areaId, areaIdsAll))
-          : Promise.resolve([]),
-        areaIdsAll.length > 0
-          ? db.select().from(equipments).where(inArray(equipments.areaId, areaIdsAll))
-          : Promise.resolve([]),
-        db.select().from(components).where(inArray(components.clientId, allowedClientIds)),
-        db
-          .select()
-          .from(commercialOpportunities)
-          .where(inArray(commercialOpportunities.clientId, allowedClientIds)),
-        db
-          .select({
-            productModel: commercialSales.productModel,
-            unitPriceBrl: commercialSales.unitPriceBrl,
-            itemType: commercialSales.itemType,
-          })
-          .from(commercialSales)
-          .where(inArray(commercialSales.clientId, allowedClientIds)),
-      ]);
+      const [tagListAll, eqListAll, compListAll, oppList, salesList] =
+        preTags && preEqs && preComps && preOpps && preSales
+          ? [preTags, preEqs, preComps, preOpps, preSales]
+          : await Promise.all([
+              areaIdsAll.length > 0
+                ? db.select().from(tags).where(inArray(tags.areaId, areaIdsAll))
+                : Promise.resolve([]),
+              areaIdsAll.length > 0
+                ? db.select().from(equipments).where(inArray(equipments.areaId, areaIdsAll))
+                : Promise.resolve([]),
+              db.select().from(components).where(inArray(components.clientId, allowedClientIds)),
+              db
+                .select()
+                .from(commercialOpportunities)
+                .where(inArray(commercialOpportunities.clientId, allowedClientIds)),
+              db
+                .select({
+                  productModel: commercialSales.productModel,
+                  unitPriceBrl: commercialSales.unitPriceBrl,
+                  itemType: commercialSales.itemType,
+                })
+                .from(commercialSales)
+                .where(inArray(commercialSales.clientId, allowedClientIds)),
+            ]);
 
       // ---------- 2. Apply analysis filters ----------
       const clientMap = new Map(allClients.map((c) => [c.id, c]));

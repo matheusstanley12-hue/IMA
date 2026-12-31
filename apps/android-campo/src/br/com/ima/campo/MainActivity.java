@@ -641,10 +641,19 @@ public class MainActivity extends Activity {
     }
 
     private HttpResponse doHttpRequest(String method, String urlStr, String token, String jsonBody, int readTimeoutMs) throws IOException {
+        return doHttpRequestInternal(method, urlStr, token, jsonBody, readTimeoutMs, 0);
+    }
+
+    private HttpResponse doHttpRequestInternal(String method, String urlStr, String token, String jsonBody, int readTimeoutMs, int redirectDepth) throws IOException {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
+            String scheme = url.getProtocol() != null ? url.getProtocol().toLowerCase() : "";
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                throw new IOException("Protocolo não permitido: " + scheme);
+            }
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(readTimeoutMs);
@@ -663,13 +672,35 @@ public class MainActivity extends Activity {
                 }
             }
             int code = conn.getResponseCode();
+            // Follow only same-host HTTP->HTTPS upgrade redirects (never leak Authorization cross-origin!)
+            if ((code == 301 || code == 302 || code == 307 || code == 308) && redirectDepth < 2) {
+                String location = conn.getHeaderField("Location");
+                if (location != null && !location.isEmpty()) {
+                    URL nextUrl = new URL(url, location);
+                    String nextScheme = nextUrl.getProtocol() != null ? nextUrl.getProtocol().toLowerCase() : "";
+                    boolean sameHost = url.getHost().equalsIgnoreCase(nextUrl.getHost());
+                    boolean safeUpgrade = "https".equals(nextScheme) && ("http".equals(scheme) || "https".equals(scheme));
+                    if (sameHost && safeUpgrade) {
+                        conn.disconnect();
+                        conn = null;
+                        return doHttpRequestInternal(method, nextUrl.toString(), token, jsonBody, readTimeoutMs, redirectDepth + 1);
+                    }
+                }
+            }
             InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             String text = "";
             if (stream != null) {
+                final int maxResponseBytes = 10 * 1024 * 1024;
                 ByteArrayOutputStream bos = new ByteArrayOutputStream();
                 byte[] buf = new byte[4096];
                 int n;
+                int total = 0;
                 while ((n = stream.read(buf)) > 0) {
+                    total += n;
+                    if (total > maxResponseBytes) {
+                        stream.close();
+                        throw new IOException("Resposta do servidor excedeu o limite de segurança (10 MB).");
+                    }
                     bos.write(buf, 0, n);
                 }
                 stream.close();

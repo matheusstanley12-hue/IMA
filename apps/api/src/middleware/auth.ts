@@ -2,7 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { hasPermission, type Permission, type UserRole } from '@proflux/shared';
 import type { AppDatabase } from '../db/index.js';
-import { areas, equipments, operationalUnits, tags, userScopes } from '../db/schema.js';
+import { areas, equipments, operationalUnits, tags, users, userScopes } from '../db/schema.js';
 
 export interface AuthUser {
   id: string;
@@ -19,11 +19,78 @@ declare module '@fastify/jwt' {
   }
 }
 
+let boundDb: AppDatabase | null = null;
+const AUTH_CACHE_TTL_MS = 15_000;
+const authUserCache = new Map<string, { expiresAt: number; user: AuthUser & { active: boolean } }>();
+
+export function bindAuthDatabase(db: AppDatabase) {
+  boundDb = db;
+  authUserCache.clear();
+}
+
+export function invalidateAuthUserCache(userId?: string) {
+  if (userId) authUserCache.delete(userId);
+  else authUserCache.clear();
+}
+
 export async function authenticate(request: FastifyRequest, reply: FastifyReply) {
   try {
     await request.jwtVerify();
   } catch {
     return reply.code(401).send({ error: 'Não autenticado. Faça login novamente.' });
+  }
+
+  // Re-verify account status, role & tenant assignment live from DB (short 15s TTL cache, invalidated immediately on user updates)
+  if (boundDb) {
+    const now = Date.now();
+    const cached = authUserCache.get(request.user.id);
+    if (cached && cached.expiresAt > now) {
+      if (!cached.user.active) {
+        return reply.code(401).send({ error: 'Usuário inativo ou sessão revogada. Faça login novamente.' });
+      }
+      request.user = {
+        id: cached.user.id,
+        name: cached.user.name,
+        email: cached.user.email,
+        role: cached.user.role,
+        clientId: cached.user.clientId,
+      };
+      return;
+    }
+
+    const [dbUser] = await boundDb
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        clientId: users.clientId,
+        active: users.active,
+      })
+      .from(users)
+      .where(eq(users.id, request.user.id));
+
+    if (!dbUser || !dbUser.active) {
+      authUserCache.delete(request.user.id);
+      return reply.code(401).send({ error: 'Usuário inativo ou sessão revogada. Faça login novamente.' });
+    }
+
+    const fresh = {
+      id: dbUser.id,
+      name: dbUser.name,
+      email: dbUser.email,
+      role: dbUser.role as UserRole,
+      clientId: dbUser.clientId ?? null,
+      active: dbUser.active,
+    };
+    authUserCache.set(request.user.id, { expiresAt: now + AUTH_CACHE_TTL_MS, user: fresh });
+    request.user = {
+      id: fresh.id,
+      name: fresh.name,
+      email: fresh.email,
+      role: fresh.role,
+      clientId: fresh.clientId,
+    };
   }
 }
 
@@ -84,6 +151,23 @@ export async function resolveUserScope(db: AppDatabase, user: AuthUser): Promise
 export function canAccessClient(scope: UserAccessScope, clientId: string): boolean {
   if (scope.unrestricted) return true;
   return scope.clientIds.includes(clientId);
+}
+
+export function canAccessScope(
+  scope: UserAccessScope,
+  target: {
+    clientId: string;
+    unitId?: string | null;
+    areaId?: string | null;
+    equipmentId?: string | null;
+  }
+): boolean {
+  if (scope.unrestricted) return true;
+  if (!scope.clientIds.includes(target.clientId)) return false;
+  if (target.unitId && scope.unitIds.length > 0 && !scope.unitIds.includes(target.unitId)) return false;
+  if (target.areaId && scope.areaIds.length > 0 && !scope.areaIds.includes(target.areaId)) return false;
+  if (target.equipmentId && scope.equipmentIds.length > 0 && !scope.equipmentIds.includes(target.equipmentId)) return false;
+  return true;
 }
 
 /**

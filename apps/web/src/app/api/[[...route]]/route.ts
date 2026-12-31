@@ -34,12 +34,13 @@ function dispatchToFastify(
   method: string,
   url: string,
   headers: Record<string, string>,
-  rawBody?: Buffer
+  rawBody: Buffer | undefined,
+  clientIp: string
 ): Promise<{ statusCode: number; headers: Record<string, string | string[]>; body: Buffer }> {
   return new Promise((resolve, reject) => {
     const reqSocket = new PassThrough() as unknown as Socket;
     const sockMut = reqSocket as unknown as Record<string, unknown>;
-    sockMut.remoteAddress = '127.0.0.1';
+    sockMut.remoteAddress = clientIp || '127.0.0.1';
     sockMut.encrypted = true;
     sockMut.writable = true;
     sockMut.cork = () => {};
@@ -185,7 +186,13 @@ async function handleProxy(req: NextRequest) {
       headers['content-length'] = String(rawBody.length);
     }
 
-    const result = await dispatchToFastify(app, req.method, url, headers, rawBody);
+    const forwardedFor = req.headers.get('x-forwarded-for');
+    const clientIp =
+      forwardedFor?.split(',')[0]?.trim() ||
+      req.headers.get('x-real-ip')?.trim() ||
+      '127.0.0.1';
+
+    const result = await dispatchToFastify(app, req.method, url, headers, rawBody, clientIp);
 
     const outHeaders = new Headers();
     for (const [key, val] of Object.entries(result.headers)) {
@@ -201,7 +208,13 @@ async function handleProxy(req: NextRequest) {
       headers: outHeaders,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro interno na API serverless.';
+    console.error('[Serverless API Error]', err);
+    const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    const message = isProd
+      ? 'Erro interno na API.'
+      : err instanceof Error
+        ? err.message
+        : 'Erro interno na API serverless.';
     return Response.json({ error: message }, { status: 500 });
   }
 }

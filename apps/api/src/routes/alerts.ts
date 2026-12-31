@@ -6,7 +6,7 @@ import type { AppDatabase } from '../db/index.js';
 import { alertParameters, alerts, clients, equipments, operationalUnits, workOrders } from '../db/schema.js';
 import { canAccessClient, requirePermission, resolveUserScope } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
-import { isValidUuid } from '../utils/validation.js';
+import { isValidUuid, redactSecrets } from '../utils/validation.js';
 import { hasPermission } from '@proflux/shared';
 
 export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase) {
@@ -157,8 +157,8 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
         action: 'UPDATE_ALERT_PARAMETERS',
         entityType: 'ALERT_PARAMETERS',
         entityId: updated.id,
-        before: existing ?? null,
-        after: updated,
+        before: existing ? redactSecrets(existing) : null,
+        after: redactSecrets(updated),
         ipAddress: request.ip,
       });
 

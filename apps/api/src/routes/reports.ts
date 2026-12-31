@@ -583,9 +583,12 @@ export async function registerReportRoutes(app: FastifyInstance, db: AppDatabase
         doc.end();
       });
 
+      const safePdfName = String(report.reportCode || 'relatorio').replace(/[^a-zA-Z0-9._-]/g, '_');
       reply
         .header('Content-Type', 'application/pdf')
-        .header('Content-Disposition', `inline; filename="${report.reportCode}.pdf"`)
+        .header('Content-Disposition', `inline; filename="${safePdfName}.pdf"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Cache-Control', 'private, no-store')
         .send(pdfBuffer);
     }
   );

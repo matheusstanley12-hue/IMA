@@ -46,11 +46,142 @@ export async function registerOperationsMapRoutes(app: FastifyInstance, db: AppD
         return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
       }
 
-      const clientList = scope.unrestricted
-        ? await db.select().from(clients)
-        : scope.clientIds.length > 0
-          ? await db.select().from(clients).where(inArray(clients.id, scope.clientIds))
-          : [];
+      // Fast parallel path for unrestricted users + exclude heavy base64 signature blobs!
+      const actCols = {
+        id: fieldActivities.id,
+        equipmentId: fieldActivities.equipmentId,
+        executorUserId: fieldActivities.executorUserId,
+        activityType: fieldActivities.activityType,
+        startedAt: fieldActivities.startedAt,
+        finishedAt: fieldActivities.finishedAt,
+        remainingConditionPercent: fieldActivities.remainingConditionPercent,
+        beltConditionObserved: fieldActivities.beltConditionObserved,
+        beltDamageNotes: fieldActivities.beltDamageNotes,
+        durationMinutes: fieldActivities.durationMinutes,
+        measurementsJson: fieldActivities.measurementsJson,
+        equipmentStatusObserved: fieldActivities.equipmentStatusObserved,
+        statusReason: fieldActivities.statusReason,
+        technicalNotes: fieldActivities.technicalNotes,
+        recommendations: fieldActivities.recommendations,
+        latitude: fieldActivities.latitude,
+        longitude: fieldActivities.longitude,
+        formResponsesJson: fieldActivities.formResponsesJson,
+      };
+
+      const [clientList, unitList, areaList, tagList, eqListRaw, actList, reportList, userList, woList, mediaList] =
+        scope.unrestricted
+          ? await Promise.all([
+              db.select().from(clients),
+              db.select().from(operationalUnits),
+              db.select().from(areas),
+              db.select().from(tags),
+              db.select().from(equipments),
+              db.select(actCols).from(fieldActivities),
+              db
+                .select({
+                  id: technicalReports.id,
+                  activityId: technicalReports.activityId,
+                  reportCode: technicalReports.reportCode,
+                })
+                .from(technicalReports),
+              db
+                .select({
+                  id: users.id,
+                  name: users.name,
+                  email: users.email,
+                  role: users.role,
+                })
+                .from(users),
+              db
+                .select({
+                  id: workOrders.id,
+                  orderNumber: workOrders.orderNumber,
+                  clientWorkOrderRef: workOrders.clientWorkOrderRef,
+                  tagId: workOrders.tagId,
+                  equipmentId: workOrders.equipmentId,
+                  status: workOrders.status,
+                  priority: workOrders.priority,
+                  scheduledDate: workOrders.scheduledDate,
+                  description: workOrders.description,
+                  createdAt: workOrders.createdAt,
+                })
+                .from(workOrders),
+              db
+                .select({
+                  activityId: activityMedia.activityId,
+                  photoStage: activityMedia.photoStage,
+                  category: activityMedia.category,
+                })
+                .from(activityMedia),
+            ])
+          : await (async () => {
+              const cList =
+                scope.clientIds.length > 0
+                  ? await db.select().from(clients).where(inArray(clients.id, scope.clientIds))
+                  : [];
+              const cIds = cList.map((c) => c.id);
+              if (cIds.length === 0) {
+                return [cList, [], [], [], [], [], [], [], [], []] as const;
+              }
+              const unitConds = [inArray(operationalUnits.clientId, cIds)];
+              if (scope.unitIds.length > 0) unitConds.push(inArray(operationalUnits.id, scope.unitIds));
+              const uList = await db.select().from(operationalUnits).where(and(...unitConds));
+              const uIds = uList.map((u) => u.id);
+              const areaConds = uIds.length > 0 ? [inArray(areas.unitId, uIds)] : [];
+              if (scope.areaIds.length > 0) areaConds.push(inArray(areas.id, scope.areaIds));
+              const aList = uIds.length > 0 ? await db.select().from(areas).where(and(...areaConds)) : [];
+              const aIds = aList.map((a) => a.id);
+              const [tL, eL, acL, rL, usL, wL] = await Promise.all([
+                aIds.length > 0 ? db.select().from(tags).where(inArray(tags.areaId, aIds)) : Promise.resolve([]),
+                aIds.length > 0 ? db.select().from(equipments).where(inArray(equipments.areaId, aIds)) : Promise.resolve([]),
+                db.select(actCols).from(fieldActivities).where(inArray(fieldActivities.clientId, cIds)),
+                db
+                  .select({
+                    id: technicalReports.id,
+                    activityId: technicalReports.activityId,
+                    reportCode: technicalReports.reportCode,
+                  })
+                  .from(technicalReports)
+                  .where(inArray(technicalReports.clientId, cIds)),
+                db
+                  .select({
+                    id: users.id,
+                    name: users.name,
+                    email: users.email,
+                    role: users.role,
+                  })
+                  .from(users),
+                db
+                  .select({
+                    id: workOrders.id,
+                    orderNumber: workOrders.orderNumber,
+                    clientWorkOrderRef: workOrders.clientWorkOrderRef,
+                    tagId: workOrders.tagId,
+                    equipmentId: workOrders.equipmentId,
+                    status: workOrders.status,
+                    priority: workOrders.priority,
+                    scheduledDate: workOrders.scheduledDate,
+                    description: workOrders.description,
+                    createdAt: workOrders.createdAt,
+                  })
+                  .from(workOrders)
+                  .where(inArray(workOrders.clientId, cIds)),
+              ]);
+              const acIds = acL.map((a) => a.id);
+              const mL =
+                acIds.length > 0
+                  ? await db
+                      .select({
+                        activityId: activityMedia.activityId,
+                        photoStage: activityMedia.photoStage,
+                        category: activityMedia.category,
+                      })
+                      .from(activityMedia)
+                      .where(inArray(activityMedia.activityId, acIds))
+                  : [];
+              return [cList, uList, aList, tL, eL, acL, rL, usL, wL, mL] as const;
+            })();
+
       const allowedClientIds = clientList.map((c) => c.id);
 
       if (allowedClientIds.length === 0) {
@@ -61,72 +192,6 @@ export async function registerOperationsMapRoutes(app: FastifyInstance, db: AppD
           items: [],
         };
       }
-
-      const unitConds = [inArray(operationalUnits.clientId, allowedClientIds)];
-      if (!scope.unrestricted && scope.unitIds.length > 0) {
-        unitConds.push(inArray(operationalUnits.id, scope.unitIds));
-      }
-      const unitList = await db.select().from(operationalUnits).where(and(...unitConds));
-      const unitIdsAll = unitList.map((u) => u.id);
-
-      const areaConds = unitIdsAll.length > 0 ? [inArray(areas.unitId, unitIdsAll)] : [];
-      if (!scope.unrestricted && scope.areaIds.length > 0) {
-        areaConds.push(inArray(areas.id, scope.areaIds));
-      }
-      const areaList =
-        unitIdsAll.length > 0 ? await db.select().from(areas).where(and(...areaConds)) : [];
-      const areaIdsAll = areaList.map((a) => a.id);
-
-      const [tagList, eqListRaw, actList, reportList, userList, mediaList, woList] = await Promise.all([
-        areaIdsAll.length > 0
-          ? db.select().from(tags).where(inArray(tags.areaId, areaIdsAll))
-          : Promise.resolve([]),
-        areaIdsAll.length > 0
-          ? db.select().from(equipments).where(inArray(equipments.areaId, areaIdsAll))
-          : Promise.resolve([]),
-        db
-          .select()
-          .from(fieldActivities)
-          .where(inArray(fieldActivities.clientId, allowedClientIds)),
-        db
-          .select({
-            id: technicalReports.id,
-            activityId: technicalReports.activityId,
-            reportCode: technicalReports.reportCode,
-          })
-          .from(technicalReports)
-          .where(inArray(technicalReports.clientId, allowedClientIds)),
-        db
-          .select({
-            id: users.id,
-            name: users.name,
-            email: users.email,
-            role: users.role,
-          })
-          .from(users),
-        db
-          .select({
-            activityId: activityMedia.activityId,
-            photoStage: activityMedia.photoStage,
-            category: activityMedia.category,
-          })
-          .from(activityMedia),
-        db
-          .select({
-            id: workOrders.id,
-            orderNumber: workOrders.orderNumber,
-            clientWorkOrderRef: workOrders.clientWorkOrderRef,
-            tagId: workOrders.tagId,
-            equipmentId: workOrders.equipmentId,
-            status: workOrders.status,
-            priority: workOrders.priority,
-            scheduledDate: workOrders.scheduledDate,
-            description: workOrders.description,
-            createdAt: workOrders.createdAt,
-          })
-          .from(workOrders)
-          .where(inArray(workOrders.clientId, allowedClientIds)),
-      ]);
 
       const activeWoByEq = new Map<string, (typeof woList)[number]>();
       const activeWoByTag = new Map<string, (typeof woList)[number]>();
@@ -310,7 +375,7 @@ export async function registerOperationsMapRoutes(app: FastifyInstance, db: AppD
           durationMinutes: latest?.durationMinutes ?? null,
           executorName: executor?.name ?? null,
           executorRole: executor?.role ?? null,
-          executorEmail: executor?.email ?? null,
+          executorEmail: scope.unrestricted ? (executor?.email ?? null) : null,
           gpsLatitude: latest?.latitude ?? null,
           gpsLongitude: latest?.longitude ?? null,
           reportId: report?.id ?? null,

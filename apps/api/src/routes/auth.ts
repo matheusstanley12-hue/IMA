@@ -1,12 +1,53 @@
 import type { FastifyInstance } from 'fastify';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
+import { z } from 'zod';
 import { createUserSchema, loginSchema, USER_ROLES, type UserRole } from '@proflux/shared';
 import type { AppDatabase } from '../db/index.js';
 import { auditLogs, clients, userScopes, users } from '../db/schema.js';
-import { authenticate, requirePermission, validateHierarchyChain } from '../middleware/auth.js';
+import { authenticate, invalidateAuthUserCache, requirePermission, validateHierarchyChain } from '../middleware/auth.js';
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import { writeAuditLog } from '../utils/audit.js';
 import { isValidUuid } from '../utils/validation.js';
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILS_PER_EMAIL_IP = 12;
+const MAX_FAILS_PER_IP = 30;
+const loginFailures = new Map<string, number[]>();
+const DUMMY_PASSWORD_HASH = hashPassword('proflux-timing-dummy-placeholder-never-valid');
+
+function pruneWindow(timestamps: number[], now: number): number[] {
+  return timestamps.filter((ts) => now - ts < LOGIN_WINDOW_MS);
+}
+
+function isLoginRateLimited(ip: string, email: string, now: number): boolean {
+  const emailKey = `${ip}::${email}`;
+  const emailFails = pruneWindow(loginFailures.get(emailKey) ?? [], now);
+  const ipFails = pruneWindow(loginFailures.get(`ip::${ip}`) ?? [], now);
+  loginFailures.set(emailKey, emailFails);
+  loginFailures.set(`ip::${ip}`, ipFails);
+  return emailFails.length >= MAX_FAILS_PER_EMAIL_IP || ipFails.length >= MAX_FAILS_PER_IP;
+}
+
+function recordLoginFailure(ip: string, email: string, now: number) {
+  for (const key of [`${ip}::${email}`, `ip::${ip}`]) {
+    const arr = pruneWindow(loginFailures.get(key) ?? [], now);
+    arr.push(now);
+    loginFailures.set(key, arr);
+  }
+}
+
+function clearLoginFailures(ip: string, email: string) {
+  loginFailures.delete(`${ip}::${email}`);
+}
+
+const patchUserSchema = z.object({
+  name: z.string().trim().min(2).max(160).optional(),
+  role: z.enum(USER_ROLES).optional(),
+  active: z.boolean().optional(),
+  password: z.string().min(8).max(200).optional(),
+  phone: z.string().trim().max(30).nullable().optional(),
+  clientId: z.string().uuid().nullable().optional(),
+});
 
 export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) {
   app.post('/api/auth/login', async (request, reply) => {
@@ -16,11 +57,26 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
     }
 
     const emailNormalized = parsed.data.email.trim().toLowerCase();
+    const now = Date.now();
+    if (isLoginRateLimited(request.ip, emailNormalized, now)) {
+      return reply
+        .header('Retry-After', '900')
+        .code(429)
+        .send({ error: 'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.' });
+    }
+
     const [user] = await db.select().from(users).where(eq(users.email, emailNormalized));
 
-    if (!user || !user.active || !verifyPassword(parsed.data.password, user.passwordHash)) {
+    // Perform scrypt verification even when user does not exist to prevent timing-based email enumeration
+    const passwordMatches = user
+      ? verifyPassword(parsed.data.password, user.passwordHash)
+      : verifyPassword(parsed.data.password, DUMMY_PASSWORD_HASH) && false;
+
+    if (!user || !user.active || !passwordMatches) {
+      recordLoginFailure(request.ip, emailNormalized, now);
       return reply.code(401).send({ error: 'Credenciais inválidas ou usuário inativo.' });
     }
+    clearLoginFailures(request.ip, emailNormalized);
 
     const payload = {
       id: user.id,
@@ -170,52 +226,57 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
     async (request, reply) => {
       const { id } = request.params as { id: string };
       if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de usuário inválido.' });
-      const body = request.body as {
-        name?: string;
-        role?: string;
-        active?: boolean;
-        password?: string;
-        phone?: string | null;
-        clientId?: string | null;
-      };
+      const parsedBody = patchUserSchema.safeParse(request.body);
+      if (!parsedBody.success) {
+        return reply.code(400).send({ error: 'Dados inválidos', details: parsedBody.error.flatten() });
+      }
+      const body = parsedBody.data;
       const [existing] = await db.select().from(users).where(eq(users.id, id));
       if (!existing) return reply.code(404).send({ error: 'Usuário não encontrado.' });
 
       if (body.active === false && id === request.user.id) {
         return reply.code(400).send({ error: 'Você não pode desativar o próprio usuário.' });
       }
-      if (body.role !== undefined && !(USER_ROLES as readonly string[]).includes(body.role)) {
-        return reply.code(400).send({ error: 'Perfil de acesso inválido.' });
-      }
+
       const nextRole = body.role ?? existing.role;
+      const nextActive = body.active ?? existing.active;
       const nextClientId = body.clientId !== undefined ? body.clientId : existing.clientId;
+
+      // Prevent locking out the system by demoting or deactivating the last active ADMIN
+      if (existing.role === 'ADMIN' && existing.active && (nextRole !== 'ADMIN' || !nextActive)) {
+        const activeAdmins = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.role, 'ADMIN'), eq(users.active, true)));
+        if (activeAdmins.length <= 1) {
+          return reply.code(400).send({
+            error: 'Não é permitido remover ou desativar o único Administrador ativo do sistema.',
+          });
+        }
+      }
+
       if (nextRole === 'CLIENT' && !nextClientId) {
         return reply.code(400).send({
           error: 'Usuários com perfil CLIENT devem estar vinculados a um cliente específico.',
         });
       }
       if (nextClientId) {
-        if (!isValidUuid(nextClientId)) {
-          return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
-        }
         const [cl] = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, nextClientId));
         if (!cl) return reply.code(400).send({ error: 'Cliente vinculado não encontrado.' });
       }
-      if (body.password !== undefined && body.password.length > 0 && body.password.length < 8) {
-        return reply.code(400).send({ error: 'A nova senha deve ter no mínimo 8 caracteres.' });
-      }
 
       const updates: Record<string, unknown> = { updatedAt: new Date() };
-      if (typeof body.name === 'string' && body.name.trim().length >= 2) updates.name = body.name.trim();
+      if (typeof body.name === 'string') updates.name = body.name;
       if (typeof body.role === 'string') updates.role = body.role;
       if (typeof body.active === 'boolean') updates.active = body.active;
-      if (body.phone !== undefined) updates.phone = body.phone ? String(body.phone).trim().slice(0, 30) : null;
+      if (body.phone !== undefined) updates.phone = body.phone ? body.phone.trim().slice(0, 30) : null;
       if (body.clientId !== undefined) updates.clientId = body.clientId;
-      if (typeof body.password === 'string' && body.password.length >= 8) {
+      if (typeof body.password === 'string') {
         updates.passwordHash = hashPassword(body.password);
       }
 
       const [updated] = await db.update(users).set(updates).where(eq(users.id, id)).returning();
+      invalidateAuthUserCache(id);
       await writeAuditLog(db, {
         userId: request.user.id,
         userRole: request.user.role,

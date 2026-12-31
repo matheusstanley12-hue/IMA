@@ -517,7 +517,7 @@ export function OperationsMapPanel({
   useEffect(() => {
     const t = setInterval(() => {
       setTickSec(Math.max(0, Math.round((Date.now() - lastSyncAt) / 1000)));
-    }, 1000);
+    }, 15000);
     return () => clearInterval(t);
   }, [lastSyncAt]);
 
@@ -1043,7 +1043,8 @@ export function OperationsMapPanel({
     setCamera((prev) => ({ ...prev, zoom: Math.max(1, Math.min(MAX_ZOOM, prev.zoom * factor)) }));
   };
 
-  const liveStatusText = tickSec <= 3 ? 'Agora' : `há ${tickSec}s`;
+  const liveStatusText =
+    tickSec < 15 ? 'Agora' : tickSec < 60 ? `há ${tickSec}s` : `há ${Math.floor(tickSec / 60)}m`;
 
   return (
     <div

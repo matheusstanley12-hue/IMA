@@ -6,6 +6,7 @@ import type { AppDatabase } from '../db/index.js';
 import { clients, equipments, operationalUnits, tags, workOrderHistory, workOrders } from '../db/schema.js';
 import {
   canAccessClient,
+  canAccessScope,
   requirePermission,
   resolveUserScope,
   validateHierarchyChain,
@@ -119,8 +120,15 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
       }
 
       const scope = await resolveUserScope(db, request.user);
-      if (!canAccessClient(scope, check.resolved.clientId)) {
-        return reply.code(403).send({ error: 'Sem permissão para criar OS neste cliente.' });
+      if (
+        !canAccessScope(scope, {
+          clientId: check.resolved.clientId,
+          unitId: check.resolved.unitId,
+          areaId: check.resolved.areaId,
+          equipmentId: check.resolved.equipmentId,
+        })
+      ) {
+        return reply.code(403).send({ error: 'Sem permissão para criar OS neste escopo.' });
       }
 
       const orderNumber = await generateOrderNumber(db);
@@ -197,7 +205,14 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
       if (!existing) return reply.code(404).send({ error: 'Ordem de serviço não encontrada.' });
 
       const scope = await resolveUserScope(db, request.user);
-      if (!canAccessClient(scope, existing.clientId)) {
+      if (
+        !canAccessScope(scope, {
+          clientId: existing.clientId,
+          unitId: existing.unitId,
+          areaId: existing.areaId,
+          equipmentId: existing.equipmentId,
+        })
+      ) {
         return reply.code(403).send({ error: 'Acesso negado.' });
       }
 
@@ -260,7 +275,14 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
       const [wo] = await db.select().from(workOrders).where(eq(workOrders.id, id));
       if (!wo) return reply.code(404).send({ error: 'Ordem de serviço não encontrada.' });
       const scope = await resolveUserScope(db, request.user);
-      if (!canAccessClient(scope, wo.clientId)) {
+      if (
+        !canAccessScope(scope, {
+          clientId: wo.clientId,
+          unitId: wo.unitId,
+          areaId: wo.areaId,
+          equipmentId: wo.equipmentId,
+        })
+      ) {
         return reply.code(403).send({ error: 'Acesso negado.' });
       }
       const history = await db

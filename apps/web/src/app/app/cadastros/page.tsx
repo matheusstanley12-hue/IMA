@@ -1704,17 +1704,30 @@ export default function CadastrosPage() {
                         </div>
                       </div>
 
-                      {/* Right Card: Esquema do Transportador (referencial) */}
-                      <div className="xl:col-span-6 bg-[#F5F9FD] rounded-xl border border-[#D3E2F1] p-4 shadow-2xs">
-                        <div className="flex items-center gap-2 pb-2.5 mb-2 border-b border-slate-100">
-                          <ClipboardList className="w-4 h-4 text-[#0D6EFD]" />
-                          <h3 className="text-sm font-extrabold text-slate-900">
-                            Esquema do Transportador{' '}
-                            <span className="font-normal text-xs text-slate-500">(referencial)</span>
-                          </h3>
+                      {/* Right Card: Gêmeo Digital 3D do Transportador */}
+                      <div className="xl:col-span-6 bg-[#F5F9FD] rounded-xl border border-[#D3E2F1] p-4 shadow-2xs flex flex-col">
+                        <div className="flex items-center justify-between gap-2 pb-2.5 mb-2 border-b border-slate-100">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ClipboardList className="w-4 h-4 text-[#0D6EFD] shrink-0" />
+                            <h3 className="text-sm font-extrabold text-slate-900 whitespace-nowrap truncate">
+                              Esquema do Transportador
+                            </h3>
+                            <span className="px-1.5 py-0.5 rounded bg-orange-100 text-[#C2410C] text-[10px] font-black whitespace-nowrap shrink-0">
+                              3D
+                            </span>
+                          </div>
+                          <span className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap hidden sm:inline">
+                            Clique nos raspadores
+                          </span>
                         </div>
                         <ConveyorSchematic
                           equipments={tagDetails.equipments}
+                          tag={tagDetails.tag}
+                          activities={[
+                            ...(tagDetails.histories.inspections ?? []),
+                            ...(tagDetails.histories.occurrences ?? []),
+                            ...(tagDetails.histories.replacements ?? []),
+                          ]}
                           onSelectEquipment={(eq) => selectEquipmentInWorkspace(eq)}
                         />
                       </div>

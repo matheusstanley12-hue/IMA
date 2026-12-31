@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import type { TreeEquipment } from './AssetTree';
+import type { TreeEquipment, TreeTag } from './AssetTree';
+import { ConveyorDigitalTwin3D, type ConveyorActivityHint } from './ConveyorDigitalTwin3D';
 
 /* ---------- 1. Isometric 3D Red Scraper & V-Plow SVG Icons ---------- */
 export function Scraper3DIcon({
@@ -74,8 +75,45 @@ export function getScraperPositionLabel(eq: Pick<TreeEquipment, 'scraperPosition
   return eq.notes?.slice(0, 32) || 'Transportador';
 }
 
-/* ---------- 2. Interactive Conveyor Belt Schematic (Image 1 — Exact 1:1 Match) ---------- */
+/* ---------- 2. Interactive 3D Conveyor Digital Twin (with 2D SVG Fallback) ---------- */
 export function ConveyorSchematic({
+  equipments,
+  tag,
+  activities,
+  onSelectEquipment,
+}: {
+  equipments: TreeEquipment[];
+  tag?: Pick<
+    TreeTag,
+    | 'id'
+    | 'clientId'
+    | 'unitId'
+    | 'code'
+    | 'conveyorName'
+    | 'beltWidthMm'
+    | 'conveyorLengthMeters'
+    | 'beltSpeedMs'
+    | 'transportedMaterial'
+    | 'technicalSpecsJson'
+  > | null;
+  activities?: ConveyorActivityHint[];
+  onSelectEquipment?: (eq: TreeEquipment) => void;
+}) {
+  const svgFallback = (
+    <ConveyorSchematic2D equipments={equipments} onSelectEquipment={onSelectEquipment} />
+  );
+  return (
+    <ConveyorDigitalTwin3D
+      equipments={equipments}
+      tag={tag}
+      activities={activities}
+      onSelectEquipment={onSelectEquipment}
+      fallback={svgFallback}
+    />
+  );
+}
+
+function ConveyorSchematic2D({
   equipments,
   onSelectEquipment,
 }: {

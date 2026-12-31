@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http://10.10.130.3:4000 http://localhost:4000 http://127.0.0.1:4000; object-src 'none'; base-uri 'self';" />
   <title>IMA Campo</title>
   <link rel="stylesheet" href="app.css" />
 </head>
@@ -39,7 +40,7 @@
         <label class="field-label" for="login-server-url">Endereço da API</label>
         <input id="login-server-url" class="input input-sm" type="url" placeholder="https://seu-projeto.vercel.app" />
         <div class="chip-row">
-          <button type="button" class="chip" data-preset="http://192.168.18.8:4000">Local Wi-Fi (PC)</button>
+          <button type="button" class="chip" data-preset="http://10.10.130.3:4000">Local Wi-Fi (PC)</button>
           <button type="button" class="chip" data-preset="https://">Nuvem (Vercel)</button>
         </div>
         <button id="btn-test-login-server" class="btn btn-outline btn-sm btn-block" type="button">
@@ -524,7 +525,7 @@
           <label class="field-label" for="cfg-server-url">Endereço da API</label>
           <input id="cfg-server-url" class="input input-sm" type="url" />
           <div class="chip-row">
-            <button type="button" class="chip" data-cfg-preset="http://192.168.18.8:4000">Local Wi-Fi</button>
+            <button type="button" class="chip" data-cfg-preset="http://10.10.130.3:4000">Local Wi-Fi</button>
             <button type="button" class="chip" data-cfg-preset="https://">Nuvem (Vercel)</button>
           </div>
           <div class="action-row" style="margin-top:8px;">

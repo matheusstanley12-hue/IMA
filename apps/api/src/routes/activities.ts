@@ -31,13 +31,20 @@ import {
 } from '../db/schema.js';
 import {
   canAccessClient,
+  canAccessScope,
   requirePermission,
   resolveUserScope,
   validateHierarchyChain,
   type AuthUser,
 } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
-import { isValidUuid } from '../utils/validation.js';
+import {
+  getAllowedMediaExt,
+  isValidMediaMagicBytes,
+  isValidSignatureDataUrl,
+  isValidUuid,
+  sanitizeUploadBaseName,
+} from '../utils/validation.js';
 import { generateOrderNumber } from './work-orders.js';
 
 async function getAlertThresholds(db: AppDatabase) {
@@ -107,8 +114,56 @@ async function processSingleActivity(
   }
 
   const scope = await resolveUserScope(db, user);
-  if (!canAccessClient(scope, check.resolved.clientId)) {
-    return { status: 403, body: { error: 'Sem permissão para registrar atividade neste cliente.' } };
+  if (
+    !canAccessScope(scope, {
+      clientId: check.resolved.clientId,
+      unitId: check.resolved.unitId,
+      areaId: check.resolved.areaId,
+      equipmentId: check.resolved.equipmentId,
+    })
+  ) {
+    return { status: 403, body: { error: 'Sem permissão para registrar atividade neste escopo.' } };
+  }
+
+  // Validate digital signatures strictly (PNG/JPEG/WEBP base64, max 1MB each)
+  if (data.signatureDataUrl && !isValidSignatureDataUrl(data.signatureDataUrl)) {
+    return { status: 400, body: { error: 'Assinatura do executante inválida ou maior que 1 MB.' } };
+  }
+  if (data.clientSignatureDataUrl && !isValidSignatureDataUrl(data.clientSignatureDataUrl)) {
+    return { status: 400, body: { error: 'Assinatura do responsável da área inválida ou maior que 1 MB.' } };
+  }
+  // Validate media upload count, MIME allowlist, magic bytes, and per-file size caps before persisting
+  if (data.media && data.media.length > 30) {
+    return { status: 400, body: { error: 'Limite máximo de 30 anexos por atividade.' } };
+  }
+  if (data.media && data.media.length > 0) {
+    for (const m of data.media) {
+      const ext = getAllowedMediaExt(m.mimeType);
+      if (!ext) {
+        return {
+          status: 400,
+          body: { error: `Tipo de arquivo não permitido: ${m.mimeType}` },
+        };
+      }
+      if (m.dataBase64) {
+        const cleanB64 = m.dataBase64.replace(/^data:[^;]+;base64,/, '');
+        const maxBytes = ext === '.mp4' || ext === '.webm' ? 15 * 1024 * 1024 : 10 * 1024 * 1024;
+        const approxBytes = Math.ceil((cleanB64.length * 3) / 4);
+        if (approxBytes > maxBytes) {
+          return {
+            status: 400,
+            body: { error: `Arquivo "${m.fileName}" excede o tamanho máximo permitido.` },
+          };
+        }
+        const buf = Buffer.from(cleanB64, 'base64');
+        if (!isValidMediaMagicBytes(buf, ext)) {
+          return {
+            status: 400,
+            body: { error: `Conteúdo do arquivo "${m.fileName}" não corresponde ao tipo ${m.mimeType}.` },
+          };
+        }
+      }
+    }
   }
 
   const startedAt = new Date(data.startedAt);
@@ -165,7 +220,14 @@ async function processSingleActivity(
     const [foundWo] = await db
       .select()
       .from(workOrders)
-      .where(and(eq(workOrders.id, data.workOrderId), eq(workOrders.clientId, data.clientId)));
+      .where(
+        and(
+          eq(workOrders.id, data.workOrderId),
+          eq(workOrders.clientId, data.clientId),
+          eq(workOrders.unitId, data.unitId),
+          eq(workOrders.tagId, data.tagId)
+        )
+      );
     if (foundWo) {
       existingWo = foundWo;
       resolvedWorkOrderId = foundWo.id;
@@ -291,7 +353,9 @@ async function processSingleActivity(
         const cleanB64 = m.dataBase64.replace(/^data:[^;]+;base64,/, '');
         const buf = Buffer.from(cleanB64, 'base64');
         sizeBytes = buf.length;
-        const safeName = `${activity.id}_${crypto.randomBytes(4).toString('hex')}_${path.basename(m.fileName)}`;
+        const forcedExt = getAllowedMediaExt(m.mimeType) ?? '.jpg';
+        const safeBase = sanitizeUploadBaseName(m.fileName, forcedExt);
+        const safeName = `${activity.id}_${crypto.randomBytes(6).toString('hex')}_${safeBase}`;
         storagePath = `/uploads/${safeName}`;
         try {
           fs.writeFileSync(path.join(uploadDir, safeName), buf);
@@ -734,7 +798,14 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
       if (!activity) return reply.code(404).send({ error: 'Atividade não encontrada.' });
 
       const scope = await resolveUserScope(db, request.user);
-      if (!canAccessClient(scope, activity.clientId)) {
+      if (
+        !canAccessScope(scope, {
+          clientId: activity.clientId,
+          unitId: activity.unitId,
+          areaId: activity.areaId,
+          equipmentId: activity.equipmentId,
+        })
+      ) {
         return reply.code(403).send({ error: 'Acesso negado.' });
       }
       if (request.user.role === 'INSPECTOR' && activity.executorUserId !== request.user.id) {
@@ -767,6 +838,9 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
       if (!Array.isArray(body?.activities)) {
         return reply.code(400).send({ error: 'Campo "activities" deve ser uma lista.' });
       }
+      if (body.activities.length > 50) {
+        return reply.code(400).send({ error: 'Limite máximo de 50 atividades por lote de sincronização.' });
+      }
 
       const results = [];
       for (const item of body.activities) {
@@ -789,16 +863,50 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
     }
   );
 
-  // Offline Bundle Download for Mobile SQLite / PWA IndexedDB
+  // Offline Bundle Download for Mobile SQLite / APK / PWA IndexedDB
   app.get(
     '/api/field/offline-bundle',
     { preHandler: [requirePermission('activities:create')] },
     async (request) => {
       const scope = await resolveUserScope(db, request.user);
 
-      const clientList = scope.unrestricted
-        ? await db.select().from(clients)
-        : scope.clientIds.length > 0
+      // Fast parallel path for unrestricted internal users
+      if (scope.unrestricted) {
+        const [clientList, unitList, areaList, subareaList, tagList, equipmentList, templates, versions, allWos] =
+          await Promise.all([
+            db.select().from(clients),
+            db.select().from(operationalUnits),
+            db.select().from(areas),
+            db.select().from(subareas),
+            db.select().from(tags),
+            db.select().from(equipments),
+            db.select().from(formTemplates),
+            db.select().from(formTemplateVersions),
+            db.select().from(workOrders),
+          ]);
+        const openWorkOrders = allWos.filter(
+          (w) => w.status !== 'CONCLUIDA' && w.status !== 'CANCELADA'
+        );
+        return {
+          generatedAt: new Date().toISOString(),
+          clients: clientList,
+          units: unitList,
+          areas: areaList,
+          subareas: subareaList,
+          tags: tagList,
+          equipments: equipmentList,
+          forms: templates.map((t) => ({
+            ...t,
+            fields:
+              versions.find((v) => v.templateId === t.id && v.version === t.activeVersion)
+                ?.fieldsJson ?? [],
+          })),
+          workOrders: openWorkOrders,
+        };
+      }
+
+      const clientList =
+        scope.clientIds.length > 0
           ? await db.select().from(clients).where(inArray(clients.id, scope.clientIds))
           : [];
       const allowedClientIds = clientList.map((c) => c.id);
@@ -808,41 +916,55 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
           ? await db
               .select()
               .from(operationalUnits)
-              .where(inArray(operationalUnits.clientId, allowedClientIds))
+              .where(
+                and(
+                  inArray(operationalUnits.clientId, allowedClientIds),
+                  ...(scope.unitIds.length > 0 ? [inArray(operationalUnits.id, scope.unitIds)] : [])
+                )
+              )
           : [];
       const unitIds = unitList.map((u) => u.id);
 
       const areaList =
         unitIds.length > 0
-          ? await db.select().from(areas).where(inArray(areas.unitId, unitIds))
+          ? await db
+              .select()
+              .from(areas)
+              .where(
+                and(
+                  inArray(areas.unitId, unitIds),
+                  ...(scope.areaIds.length > 0 ? [inArray(areas.id, scope.areaIds)] : [])
+                )
+              )
           : [];
       const areaIds = areaList.map((a) => a.id);
 
-      const subareaList =
-        areaIds.length > 0
-          ? await db.select().from(subareas).where(inArray(subareas.areaId, areaIds))
-          : [];
-
-      const tagList =
+      const [subareaList, tagList, equipmentListRaw, templates, versions, allWos] = await Promise.all([
+        areaIds.length > 0 ? db.select().from(subareas).where(inArray(subareas.areaId, areaIds)) : Promise.resolve([]),
+        areaIds.length > 0 ? db.select().from(tags).where(inArray(tags.areaId, areaIds)) : Promise.resolve([]),
+        areaIds.length > 0 ? db.select().from(equipments).where(inArray(equipments.areaId, areaIds)) : Promise.resolve([]),
+        db.select().from(formTemplates),
+        db.select().from(formTemplateVersions),
         allowedClientIds.length > 0
-          ? await db.select().from(tags).where(inArray(tags.clientId, allowedClientIds))
-          : [];
+          ? db.select().from(workOrders).where(inArray(workOrders.clientId, allowedClientIds))
+          : Promise.resolve([]),
+      ]);
 
+      const unitIdSet = new Set(unitIds);
+      const areaIdSet = new Set(areaIds);
       const equipmentList =
-        allowedClientIds.length > 0
-          ? await db.select().from(equipments).where(inArray(equipments.clientId, allowedClientIds))
-          : [];
-
-      const templates = await db.select().from(formTemplates);
-      const versions = await db.select().from(formTemplateVersions);
-
-      const openWorkOrders =
-        allowedClientIds.length > 0
-          ? await db
-              .select()
-              .from(workOrders)
-              .where(inArray(workOrders.clientId, allowedClientIds))
-          : [];
+        scope.equipmentIds.length > 0
+          ? equipmentListRaw.filter((e) => scope.equipmentIds.includes(e.id))
+          : equipmentListRaw;
+      const eqIdSet = new Set(equipmentList.map((e) => e.id));
+      const openWorkOrders = allWos.filter(
+        (w) =>
+          w.status !== 'CONCLUIDA' &&
+          w.status !== 'CANCELADA' &&
+          unitIdSet.has(w.unitId) &&
+          areaIdSet.has(w.areaId) &&
+          (!w.equipmentId || eqIdSet.has(w.equipmentId))
+      );
 
       return {
         generatedAt: new Date().toISOString(),
