@@ -16,7 +16,7 @@
 
   var state = {
     online: true,
-    serverUrl: 'http://192.168.18.8:4000',
+    serverUrl: 'https://ima-eight.vercel.app',
     token: '',
     user: null,
     lastSyncAt: '',
@@ -234,7 +234,7 @@
       pendingWoCount: 0,
       syncedCount: 0,
       errorCount: 0,
-      appVersion: '1.0.1'
+      appVersion: '1.0.2'
     };
   }
 
@@ -272,7 +272,7 @@
     } else {
       el('last-sync-info').textContent = 'Nenhum envio registrado ainda.';
     }
-    el('login-version').textContent = st.appVersion || '1.0.1';
+    el('login-version').textContent = st.appVersion || '1.0.2';
     updateConnectionBadge();
   }
 

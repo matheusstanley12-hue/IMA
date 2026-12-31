@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$VersionName = "1.0.0",
+  [string]$VersionName = "1.0.2",
   [string]$OutputApk = "IMA-Campo-v1.0.apk"
 )
 
@@ -86,36 +86,10 @@ $env:JAVA_HOME = Split-Path -Parent $JavaBin
 & $D8 --lib $AndroidJar --min-api 24 --output $DexDir $ClassFiles
 if ($LASTEXITCODE -ne 0) { throw "Falha em d8" }
 
-Write-Host "[6/7] Normalizando caminhos ZIP, empacotando classes.dex e alinhando APK (zipalign)..."
+Write-Host "[6/7] Empacotando APK com resources.arsc/PNGs sem compressão (STORED) e alinhando (zipalign)..."
 if (Test-Path $UnsignedApk) { Remove-Item -Force $UnsignedApk }
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$srcZip = [System.IO.Compression.ZipFile]::OpenRead($BaseApk)
-$dstStream = [System.IO.File]::Open($UnsignedApk, [System.IO.FileMode]::Create)
-$dstZip = New-Object System.IO.Compression.ZipArchive($dstStream, [System.IO.Compression.ZipArchiveMode]::Create)
-try {
-  foreach ($entry in $srcZip.Entries) {
-    $normName = $entry.FullName -replace '\\', '/'
-    $level = if ($normName -eq 'resources.arsc' -or $normName -match '\.(png|jpg|jpeg|webp)$') {
-      [System.IO.Compression.CompressionLevel]::NoCompression
-    } else {
-      [System.IO.Compression.CompressionLevel]::Optimal
-    }
-    $newEntry = $dstZip.CreateEntry($normName, $level)
-    $inStream = $entry.Open()
-    $outStream = $newEntry.Open()
-    try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose(); $outStream.Dispose() }
-  }
-  $dexPath = Join-Path $DexDir "classes.dex"
-  $dexEntry = $dstZip.CreateEntry("classes.dex", [System.IO.Compression.CompressionLevel]::Optimal)
-  $dexIn = [System.IO.File]::OpenRead($dexPath)
-  $dexOut = $dexEntry.Open()
-  try { $dexIn.CopyTo($dexOut) } finally { $dexIn.Dispose(); $dexOut.Dispose() }
-} finally {
-  $dstZip.Dispose()
-  $dstStream.Dispose()
-  $srcZip.Dispose()
-}
+node (Join-Path $ProjectDir "pack-apk.mjs") $BaseApk (Join-Path $DexDir "classes.dex") $UnsignedApk
+if ($LASTEXITCODE -ne 0) { throw "Falha ao empacotar APK com pack-apk.mjs" }
 & $ZipAlign -f -p 4 $UnsignedApk $AlignedApk
 if ($LASTEXITCODE -ne 0) { throw "Falha em zipalign" }
 
@@ -129,6 +103,9 @@ if ($LASTEXITCODE -ne 0) { throw "Falha ao assinar APK" }
 
 & $ApkSigner verify --verbose $FinalApk
 if ($LASTEXITCODE -ne 0) { throw "Falha na verificação do APK assinado" }
+
+& $ZipAlign -c -v 4 $FinalApk
+if ($LASTEXITCODE -ne 0) { throw "Falha na verificação de alinhamento (zipalign)" }
 
 $SizeKb = [Math]::Round((Get-Item $FinalApk).Length / 1KB, 1)
 Write-Host ""
