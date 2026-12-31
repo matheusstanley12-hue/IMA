@@ -29,7 +29,9 @@ import {
   Factory,
   Filter,
   Layers,
+  Map as MapIcon,
   MapPin,
+  Maximize2,
   Mountain,
   RefreshCw,
   Search,
@@ -284,6 +286,8 @@ export default function ExecutiveDashboardPage() {
   const [data, setData] = useState<ExecutiveDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showMap, setShowMap] = useState(false);
+  const mapSectionRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
 
   // Cost configuration modal
@@ -709,8 +713,8 @@ export default function ExecutiveDashboardPage() {
 
         {/* ==================== RIGHT CONTENT AREA ==================== */}
         <div className="flex-1 min-w-0 w-full space-y-3">
-          {/* TOP KPI STRIP: 7 Royal Blue Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5">
+          {/* TOP KPI STRIP: 7 Royal Blue Cards + Mapa de Operação Action Card */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 2xl:grid-cols-8 gap-2.5">
             <KpiCard
               icon={<Factory className="w-6 h-6" />}
               label="Empresas"
@@ -758,15 +762,83 @@ export default function ExecutiveDashboardPage() {
               sub={data?.kpis.economiaEstimadaBrl == null ? 'Configurar custos' : undefined}
               onClick={openCostModal}
             />
+            <button
+              type="button"
+              onClick={() => {
+                setShowMap((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setTimeout(() => {
+                      mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, 80);
+                  }
+                  return next;
+                });
+              }}
+              aria-expanded={showMap}
+              className={`rounded-xl text-left text-white px-3 py-2.5 flex items-center gap-2.5 shadow-sm border transition cursor-pointer min-w-0 ${
+                showMap
+                  ? 'bg-gradient-to-br from-[#F97316] via-[#EA580C] to-[#C2410C] border-orange-300/60 shadow-orange-500/20'
+                  : 'bg-gradient-to-br from-[#0A2748] via-[#08203B] to-[#041428] border-sky-400/40 hover:border-[#F97316]/70 hover:brightness-110'
+              }`}
+            >
+              <div className="relative shrink-0">
+                <MapIcon className="w-6 h-6 text-white" />
+                {!showMap && (
+                  <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
+                    <span className="cco-ping-calm absolute inline-flex h-full w-full rounded-full bg-orange-400" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#F97316] border border-white/80" />
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="text-[10.5px] font-medium text-sky-100/90 truncate">
+                  Mapa de Operação
+                </div>
+                <div className="text-[15px] xl:text-[16px] font-black tracking-tight text-white truncate mt-0.5">
+                  {showMap ? 'Fechar Mapa' : 'Ver Mapa'}
+                </div>
+                <div className="text-[9.5px] text-sky-100/80 truncate">
+                  {showMap ? 'Ocultar painel' : 'Brasil ao vivo'}
+                </div>
+              </div>
+            </button>
           </div>
 
-          {/* MAPA DE OPERAÇÃO — BRASIL (EMBEDDED IN DASHBOARD GERENCIAL) */}
-          <OperationsMapPanel
-            embedded
-            externalClientId={appliedFilters.clientId}
-            externalUnitId={appliedFilters.unitId}
-            externalAreaId={appliedFilters.areaId}
-          />
+          {/* MAPA DE OPERAÇÃO — BRASIL (EXIBIDO SOB DEMANDA AO CLICAR NO BOTÃO) */}
+          {showMap && (
+            <div ref={mapSectionRef} className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1.5">
+                  <MapIcon className="w-3.5 h-3.5 text-[#0B325B]" />
+                  Mapa de Operação — Brasil (integrado aos filtros do Dashboard)
+                </span>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href="/app/mapa"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0B325B] hover:text-[#F97316] transition"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    Abrir em página cheia
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setShowMap(false)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200/80 hover:bg-slate-300/80 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    Fechar
+                  </button>
+                </div>
+              </div>
+              <OperationsMapPanel
+                embedded
+                externalClientId={appliedFilters.clientId}
+                externalUnitId={appliedFilters.unitId}
+                externalAreaId={appliedFilters.areaId}
+              />
+            </div>
+          )}
 
           {/* ROW 1: Status dos Componentes IMA | Próximas Substituições | Desempenho dos Produtos */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">

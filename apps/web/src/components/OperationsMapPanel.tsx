@@ -1164,7 +1164,7 @@ export function OperationsMapPanel({
                   Paralisados
                 </span>
                 <span className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-80" />
+                  <span className="cco-ping-calm absolute inline-flex h-full w-full rounded-full bg-red-400" />
                   <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border border-white" />
                 </span>
               </div>
@@ -1198,7 +1198,7 @@ export function OperationsMapPanel({
                   Com Restrição
                 </span>
                 <span className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-80" />
+                  <span className="cco-ping-calm absolute inline-flex h-full w-full rounded-full bg-amber-400" />
                   <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-400 border border-white" />
                 </span>
               </div>
@@ -1232,7 +1232,7 @@ export function OperationsMapPanel({
                   Operando OK
                 </span>
                 <span className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="cco-ping-calm absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                   <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border border-white" />
                 </span>
               </div>
@@ -1453,7 +1453,7 @@ export function OperationsMapPanel({
             <div className="px-3.5 py-2 bg-[#04142C]/90 backdrop-blur border-b border-sky-300/15 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white z-20">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="relative flex h-2.5 w-2.5 shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="cco-ping-calm absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400" />
                 </span>
                 <span className="font-bold tracking-tight truncate">
@@ -1901,8 +1901,10 @@ export function OperationsMapPanel({
                   const isSelected = selectedItem?.equipmentId === item.equipmentId;
                   const isHovered = hoveredItem?.equipmentId === item.equipmentId;
                   const dur =
-                    item.mapStatus === 'PARALISADO' ? '1.05s' : item.mapStatus === 'COM_RESTRICAO' ? '1.55s' : '2.25s';
-                  const maxR = item.mapStatus === 'PARALISADO' ? 28 : 22;
+                    item.mapStatus === 'PARALISADO' ? '3.0s' : item.mapStatus === 'COM_RESTRICAO' ? '4.0s' : '5.4s';
+                  const maxR = item.mapStatus === 'PARALISADO' ? 22 : item.mapStatus === 'COM_RESTRICAO' ? 19 : 17;
+                  const ringOpacity = item.mapStatus === 'PARALISADO' ? '0.52;0' : item.mapStatus === 'COM_RESTRICAO' ? '0.45;0' : '0.32;0';
+                  const haloOpacity = item.mapStatus === 'PARALISADO' ? '0.24;0' : item.mapStatus === 'COM_RESTRICAO' ? '0.18;0' : '0.13;0';
                   const glowFilter =
                     item.mapStatus === 'PARALISADO'
                       ? 'url(#glow-red)'
@@ -1931,18 +1933,68 @@ export function OperationsMapPanel({
                       onMouseEnter={() => setHoveredItem(item)}
                       onMouseLeave={() => setHoveredItem(null)}
                     >
-                      <circle r="7" fill="none" stroke={meta.dotColor} strokeWidth="2" opacity="0.9">
-                        <animate attributeName="r" values={`6;${maxR}`} dur={dur} repeatCount="indefinite" />
-                        <animate attributeName="opacity" values="0.9;0" dur={dur} repeatCount="indefinite" />
+                      <circle r="7" fill="none" stroke={meta.dotColor} strokeWidth="1.5" opacity="0.52">
+                        <animate
+                          attributeName="r"
+                          values={`6;${maxR}`}
+                          dur={dur}
+                          calcMode="spline"
+                          keyTimes="0;1"
+                          keySplines="0.2 0.8 0.2 1"
+                          repeatCount="indefinite"
+                        />
+                        <animate
+                          attributeName="opacity"
+                          values={ringOpacity}
+                          dur={dur}
+                          calcMode="spline"
+                          keyTimes="0;1"
+                          keySplines="0.2 0.8 0.2 1"
+                          repeatCount="indefinite"
+                        />
                       </circle>
-                      <circle r="7" fill={meta.ringColor} opacity="0.38">
-                        <animate attributeName="r" values={`6;${maxR - 4}`} dur={dur} repeatCount="indefinite" />
-                        <animate attributeName="opacity" values="0.5;0" dur={dur} repeatCount="indefinite" />
+                      <circle r="7" fill={meta.ringColor} opacity="0.22">
+                        <animate
+                          attributeName="r"
+                          values={`6;${maxR - 4}`}
+                          dur={dur}
+                          calcMode="spline"
+                          keyTimes="0;1"
+                          keySplines="0.2 0.8 0.2 1"
+                          repeatCount="indefinite"
+                        />
+                        <animate
+                          attributeName="opacity"
+                          values={haloOpacity}
+                          dur={dur}
+                          calcMode="spline"
+                          keyTimes="0;1"
+                          keySplines="0.2 0.8 0.2 1"
+                          repeatCount="indefinite"
+                        />
                       </circle>
                       {item.mapStatus === 'PARALISADO' && (
-                        <circle r="6" fill="none" stroke="#FF4757" strokeWidth="1.8" opacity="0.8">
-                          <animate attributeName="r" values="6;34" begin="0.52s" dur={dur} repeatCount="indefinite" />
-                          <animate attributeName="opacity" values="0.85;0" begin="0.52s" dur={dur} repeatCount="indefinite" />
+                        <circle r="6" fill="none" stroke="#FF4757" strokeWidth="1.2" opacity="0.34">
+                          <animate
+                            attributeName="r"
+                            values="6;25"
+                            begin="1.5s"
+                            dur={dur}
+                            calcMode="spline"
+                            keyTimes="0;1"
+                            keySplines="0.2 0.8 0.2 1"
+                            repeatCount="indefinite"
+                          />
+                          <animate
+                            attributeName="opacity"
+                            values="0.34;0"
+                            begin="1.5s"
+                            dur={dur}
+                            calcMode="spline"
+                            keyTimes="0;1"
+                            keySplines="0.2 0.8 0.2 1"
+                            repeatCount="indefinite"
+                          />
                         </circle>
                       )}
 
@@ -1953,7 +2005,7 @@ export function OperationsMapPanel({
                             type="rotate"
                             from="0"
                             to="360"
-                            dur="6s"
+                            dur="12s"
                             repeatCount="indefinite"
                           />
                         </circle>
@@ -1967,7 +2019,15 @@ export function OperationsMapPanel({
                         filter={glowFilter}
                       >
                         {item.mapStatus === 'PARALISADO' && (
-                          <animate attributeName="opacity" values="1;0.58;1" dur="0.75s" repeatCount="indefinite" />
+                          <animate
+                            attributeName="opacity"
+                            values="1;0.82;1"
+                            dur="3.0s"
+                            calcMode="spline"
+                            keyTimes="0;0.5;1"
+                            keySplines="0.4 0 0.2 1;0.4 0 0.2 1"
+                            repeatCount="indefinite"
+                          />
                         )}
                       </circle>
                       <circle cx="-2.1" cy="-2.1" r="2.1" fill="#FFFFFF" opacity="0.78" className="pointer-events-none" />
