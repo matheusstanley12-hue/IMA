@@ -51,13 +51,27 @@ interface OfflineBundle {
   tags: Array<{ id: string; areaId: string; code: string; conveyorName: string }>;
   equipments: Array<{ id: string; tagId: string; manufacturer: string; model: string; bladeModel: string | null }>;
   forms?: OfflineFormTemplate[];
-  workOrders?: Array<{ id: string; orderNumber: string; description: string; status: string; equipmentId: string | null }>;
+  workOrders?: Array<{
+    id: string;
+    orderNumber: string;
+    clientWorkOrderRef?: string | null;
+    clientId?: string;
+    unitId?: string;
+    areaId?: string;
+    tagId?: string;
+    activityType?: string;
+    priority?: string;
+    description: string;
+    status: string;
+    equipmentId: string | null;
+  }>;
 }
 
 interface MediaAttachment {
   fileName: string;
   mimeType: string;
   category: 'PHOTO' | 'VIDEO' | 'ATTACHMENT';
+  photoStage?: 'BEFORE' | 'AFTER' | 'SAFETY_DOC' | 'GENERAL';
   dataBase64: string;
 }
 
@@ -82,9 +96,21 @@ interface QueuedActivity {
   operatingHoursAtEvent: number | null;
   beltConditionObserved?: string | null;
   beltDamageNotes?: string | null;
+  equipmentStatusObserved?: 'OPERANDO_OK' | 'COM_RESTRICAO' | 'PARALISADO' | null;
+  statusReason?: string | null;
+  consultantName?: string | null;
+  executorsTeam?: string[];
+  clientWorkOrderRef?: string | null;
+  workOrderType?: string | null;
+  wearMaterialDescription?: string | null;
+  partQuantity?: number | null;
+  wearPercent?: number | null;
+  nextSwapDays?: number | null;
+  areaResponsibleName?: string | null;
   technicalNotes: string;
   recommendations: string;
   signatureDataUrl: string;
+  clientSignatureDataUrl?: string | null;
   media?: MediaAttachment[];
   bladeReplacement?: {
     failureMode: string;
@@ -133,12 +159,31 @@ export default function CampoOfflinePage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [formResponses, setFormResponses] = useState<Record<string, unknown>>({});
-  const [startedAtIso, setStartedAtIso] = useState(() => new Date().toISOString());
+  const [startedAtIso, setStartedAtIso] = useState('');
+  const [fieldWoModal, setFieldWoModal] = useState<{
+    open: boolean;
+    description: string;
+    priority: string;
+    clientWorkOrderRef: string;
+    busy: boolean;
+  }>({ open: false, description: '', priority: 'ALTA', clientWorkOrderRef: '', busy: false });
+  const [provisionalOs, setProvisionalOs] = useState<{
+    description: string;
+    priority: string;
+    clientWorkOrderRef: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setStartedAtIso(new Date().toISOString());
+  }, []);
 
   // Interactive Signature Canvas
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const [hasSignatureInk, setHasSignatureInk] = useState(false);
+  const clientCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const clientDrawingRef = useRef(false);
+  const [hasClientSigInk, setHasClientSigInk] = useState(false);
 
   const [form, setForm] = useState({
     workOrderId: '',
@@ -152,6 +197,16 @@ export default function CampoOfflinePage() {
     operatingHoursAtEvent: '',
     beltConditionObserved: 'NORMAL',
     beltDamageNotes: '',
+    equipmentStatusObserved: 'OPERANDO_OK' as 'OPERANDO_OK' | 'COM_RESTRICAO' | 'PARALISADO',
+    statusReason: '',
+    consultantName: '',
+    executorsTeamText: '',
+    clientWorkOrderRef: '',
+    workOrderType: 'Programada',
+    wearMaterialDescription: '',
+    partQuantity: '1',
+    nextSwapDays: '',
+    areaResponsibleName: '',
     technicalNotes: '',
     recommendations: '',
     newBladeModel: '',
@@ -260,6 +315,9 @@ export default function CampoOfflinePage() {
       });
       persistQueue(nextQueue);
       setStatusMsg(`Sincronização concluída: ${res.succeeded} enviados, ${res.failed} falhas.`);
+      if (res.succeeded > 0) {
+        downloadOfflineBundle(true);
+      }
     } catch (e) {
       setStatusMsg(e instanceof Error ? e.message : 'Falha ao sincronizar fila offline.');
     } finally {
@@ -273,6 +331,16 @@ export default function CampoOfflinePage() {
       syncQueue();
     }
   }, [online, queue, syncQueue]);
+
+  // Periodic retry every 20s while online so temporary API hiccups recover automatically without losing any checklist
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (navigator.onLine && queue.some((q) => q.syncStatus === 'PENDING') && !syncingRef.current) {
+        syncQueue();
+      }
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [queue, syncQueue]);
 
   // Signature Pad helpers
   const getCanvasPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -324,6 +392,53 @@ export default function CampoOfflinePage() {
     setHasSignatureInk(false);
   };
 
+  const getClientCanvasPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = clientCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const handleClientSigDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = clientCanvasRef.current;
+    if (!canvas) return;
+    canvas.setPointerCapture(e.pointerId);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getClientCanvasPos(e);
+    ctx.strokeStyle = '#04132B';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    clientDrawingRef.current = true;
+    setHasClientSigInk(true);
+  };
+
+  const handleClientSigMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!clientDrawingRef.current) return;
+    const ctx = clientCanvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getClientCanvasPos(e);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const handleClientSigUp = () => {
+    clientDrawingRef.current = false;
+  };
+
+  const clearClientSignature = () => {
+    const canvas = clientCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasClientSigInk(false);
+  };
+
   const captureGeo = () => {
     if (!navigator.geolocation) {
       setStatusMsg('Geolocalização não suportada neste navegador.');
@@ -338,7 +453,10 @@ export default function CampoOfflinePage() {
     );
   };
 
-  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMediaUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    stage: 'BEFORE' | 'AFTER' | 'SAFETY_DOC' | 'GENERAL' = 'GENERAL'
+  ) => {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
     const loaded: MediaAttachment[] = [];
@@ -354,23 +472,54 @@ export default function CampoOfflinePage() {
         fileName: file.name,
         mimeType: file.type || 'application/octet-stream',
         category: isVideo ? 'VIDEO' : isImage ? 'PHOTO' : 'ATTACHMENT',
+        photoStage: stage,
         dataBase64: base64,
       });
     }
     setAttachments((prev) => [...prev, ...loaded]);
-    setStatusMsg(`${loaded.length} evidência(s) anexada(s) para envio.`);
+    setStatusMsg(`${loaded.length} evidência(s) [${stage === 'BEFORE' ? 'Antes' : stage === 'AFTER' ? 'Depois' : stage === 'SAFETY_DOC' ? 'SMS' : 'Geral'}] anexada(s).`);
     e.target.value = '';
   };
 
-  const handleOpenFieldWorkOrder = async () => {
+  const handleOpenFieldWorkOrder = () => {
     if (!form.clientId || !form.unitId || !form.areaId || !form.tagId) {
       setStatusMsg('Selecione Cliente, Unidade, Área e TAG antes de abrir uma OS em campo.');
       return;
     }
-    const desc = window.prompt('Descreva a demanda identificada em campo para abertura da OS:');
-    if (!desc || desc.trim().length < 5) return;
+    setFieldWoModal({
+      open: true,
+      description: form.statusReason || form.technicalNotes || '',
+      priority: form.equipmentStatusObserved === 'PARALISADO' ? 'CRITICA' : 'ALTA',
+      clientWorkOrderRef: form.clientWorkOrderRef || '',
+      busy: false,
+    });
+  };
+
+  const submitFieldWorkOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (fieldWoModal.description.trim().length < 5) {
+      setStatusMsg('Descreva a demanda com pelo menos 5 caracteres.');
+      return;
+    }
+    setFieldWoModal((prev) => ({ ...prev, busy: true }));
+    if (!online) {
+      setProvisionalOs({
+        description: fieldWoModal.description.trim(),
+        priority: fieldWoModal.priority,
+        clientWorkOrderRef: fieldWoModal.clientWorkOrderRef.trim(),
+      });
+      setForm((prev) => ({
+        ...prev,
+        workOrderId: '',
+        clientWorkOrderRef: fieldWoModal.clientWorkOrderRef.trim() || prev.clientWorkOrderRef,
+        statusReason: prev.statusReason || fieldWoModal.description.trim(),
+      }));
+      setFieldWoModal({ open: false, description: '', priority: 'ALTA', clientWorkOrderRef: '', busy: false });
+      setStatusMsg('Modo offline: Nova OS reservada localmente — será aberta e vinculada automaticamente ao sincronizar!');
+      return;
+    }
     try {
-      const wo = await apiFetch<{ orderNumber: string }>('/api/work-orders', {
+      const wo = await apiFetch<{ id: string; orderNumber: string }>('/api/work-orders', {
         method: 'POST',
         body: JSON.stringify({
           clientId: form.clientId,
@@ -378,21 +527,74 @@ export default function CampoOfflinePage() {
           areaId: form.areaId,
           tagId: form.tagId,
           equipmentId: form.equipmentId || null,
-          priority: 'ALTA',
+          priority: fieldWoModal.priority,
           activityType: form.activityType,
-          description: desc.trim(),
+          clientWorkOrderRef: fieldWoModal.clientWorkOrderRef.trim() || null,
+          description: fieldWoModal.description.trim(),
           openedFromField: true,
         }),
       });
-      setStatusMsg(`Ordem de serviço ${wo.orderNumber} aberta em campo com sucesso!`);
+      setProvisionalOs(null);
+      setForm((prev) => ({
+        ...prev,
+        workOrderId: wo.id,
+        clientWorkOrderRef: fieldWoModal.clientWorkOrderRef.trim() || prev.clientWorkOrderRef,
+      }));
+      setFieldWoModal({ open: false, description: '', priority: 'ALTA', clientWorkOrderRef: '', busy: false });
+      setStatusMsg(`Ordem de serviço ${wo.orderNumber} aberta em campo e vinculada automaticamente a este checklist!`);
       downloadOfflineBundle(true);
     } catch (e) {
+      setFieldWoModal((prev) => ({ ...prev, busy: false }));
       setStatusMsg(e instanceof Error ? e.message : 'Erro ao abrir OS em campo.');
     }
   };
 
+  const applyLinkedWorkOrder = useCallback(
+    (woId: string, sourceBundle?: OfflineBundle | null) => {
+      if (!woId) {
+        setForm((prev) => ({ ...prev, workOrderId: '' }));
+        return;
+      }
+      const list = sourceBundle?.workOrders ?? bundle?.workOrders ?? [];
+      const w = list.find((item) => item.id === woId);
+      if (!w) {
+        setForm((prev) => ({ ...prev, workOrderId: woId }));
+        return;
+      }
+      setForm((prev) => ({
+        ...prev,
+        workOrderId: w.id,
+        clientId: w.clientId || prev.clientId,
+        unitId: w.unitId || prev.unitId,
+        areaId: w.areaId || prev.areaId,
+        tagId: w.tagId || prev.tagId,
+        equipmentId: w.equipmentId || prev.equipmentId,
+        activityType: w.activityType || prev.activityType,
+        clientWorkOrderRef: w.clientWorkOrderRef || prev.clientWorkOrderRef,
+      }));
+      setStatusMsg(`OS ${w.orderNumber} vinculada — cliente, TAG e equipamento preenchidos automaticamente.`);
+    },
+    [bundle?.workOrders]
+  );
+
+  useEffect(() => {
+    if (!bundle?.workOrders || form.workOrderId) return;
+    if (typeof window === 'undefined') return;
+    const qp = new URLSearchParams(window.location.search).get('workOrderId');
+    if (qp) applyLinkedWorkOrder(qp, bundle);
+  }, [bundle, form.workOrderId, applyLinkedWorkOrder]);
+
   const handleSaveActivity = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.clientId || !form.unitId || !form.areaId || !form.tagId || !form.equipmentId) {
+      setStatusMsg('Selecione Cliente, Unidade, Área, TAG e Equipamento antes de salvar.');
+      return;
+    }
+
+    if (!form.workOrderId && !provisionalOs) {
+      setStatusMsg('Obrigatório: selecione uma OS aberta ou clique em "Abrir OS em Campo" antes de registrar o serviço no histórico.');
+      return;
+    }
 
     // Validate required visible checklist fields
     const dynamicFields = (activeTemplate?.fields ?? []).filter(
@@ -408,6 +610,9 @@ export default function CampoOfflinePage() {
       }
       if ((field.type === 'NUMBER' || field.type === 'PERCENTAGE') && val !== undefined && val !== '') {
         measurements[field.label] = field.unit ? `${val} ${field.unit}` : val;
+        if (field.key === 'espessura_medida_mm' && Number.isFinite(Number(val))) {
+          measurements.espessura_mm = Number(val);
+        }
       }
     }
 
@@ -416,6 +621,13 @@ export default function CampoOfflinePage() {
     if (hasSignatureInk && canvasRef.current) {
       signatureDataUrl = canvasRef.current.toDataURL('image/png');
     }
+    const clientSignatureDataUrl =
+      hasClientSigInk && clientCanvasRef.current ? clientCanvasRef.current.toDataURL('image/png') : null;
+
+    const remTrim = form.remainingConditionPercent.trim();
+    const remParsed = remTrim !== '' && Number.isFinite(Number(remTrim)) ? Number(remTrim) : null;
+    const hrsTrim = form.operatingHoursAtEvent.trim();
+    const hrsParsed = hrsTrim !== '' && Number.isFinite(Number(hrsTrim)) ? Number(hrsTrim) : null;
 
     const now = new Date();
     const newItem: QueuedActivity = {
@@ -431,29 +643,37 @@ export default function CampoOfflinePage() {
       formVersion: activeTemplate?.activeVersion ?? null,
       formResponses,
       measurements,
-      startedAt: startedAtIso,
+      startedAt: startedAtIso || now.toISOString(),
       finishedAt: now.toISOString(),
       latitude: coords?.lat ?? null,
       longitude: coords?.lng ?? null,
-      remainingConditionPercent: form.remainingConditionPercent
-        ? Number(form.remainingConditionPercent)
-        : null,
-      operatingHoursAtEvent: form.operatingHoursAtEvent
-        ? Number(form.operatingHoursAtEvent)
-        : null,
+      remainingConditionPercent: remParsed,
+      operatingHoursAtEvent: hrsParsed,
       beltConditionObserved: form.beltConditionObserved || null,
       beltDamageNotes: form.beltDamageNotes || null,
+      equipmentStatusObserved: form.equipmentStatusObserved || null,
+      statusReason: form.statusReason.trim() || provisionalOs?.description || null,
+      consultantName: form.consultantName.trim() || null,
+      executorsTeam: form.executorsTeamText
+        ? form.executorsTeamText.split(',').map((s) => s.trim()).filter(Boolean)
+        : form.signedBy.trim() ? [form.signedBy.trim()] : [],
+      clientWorkOrderRef: form.clientWorkOrderRef.trim() || null,
+      workOrderType: form.workOrderType || null,
+      wearMaterialDescription: form.wearMaterialDescription.trim() || null,
+      partQuantity: Number(form.partQuantity) >= 1 ? Math.round(Number(form.partQuantity)) : null,
+      wearPercent: remParsed !== null ? Math.max(0, Math.min(100, Math.round(100 - remParsed))) : null,
+      nextSwapDays: Number(form.nextSwapDays) >= 1 ? Math.round(Number(form.nextSwapDays)) : null,
+      areaResponsibleName: form.areaResponsibleName.trim() || null,
       technicalNotes: form.technicalNotes,
       recommendations: form.recommendations,
       signatureDataUrl,
+      clientSignatureDataUrl,
       media: attachments.length > 0 ? attachments : undefined,
       bladeReplacement:
-        form.activityType === 'SUBSTITUICAO_LAMINA'
+        form.activityType === 'SUBSTITUICAO_LAMINA' || form.activityType === 'TROCA_COMPONENTE'
           ? {
               failureMode: form.failureMode,
-              operatingHoursAchieved: form.operatingHoursAtEvent
-                ? Number(form.operatingHoursAtEvent)
-                : null,
+              operatingHoursAchieved: hrsParsed,
               newModel: form.newBladeModel || 'LAM-IMA-PADRAO',
               newMaterial: form.newBladeMaterial,
               newQuantity: 1,
@@ -464,10 +684,23 @@ export default function CampoOfflinePage() {
 
     const updated = [newItem, ...queue];
     persistQueue(updated);
-    setForm({ ...form, technicalNotes: '', recommendations: '' });
+    setForm({
+      ...form,
+      workOrderId: '',
+      statusReason: '',
+      equipmentStatusObserved: 'OPERANDO_OK',
+      clientWorkOrderRef: '',
+      wearMaterialDescription: '',
+      partQuantity: '1',
+      nextSwapDays: '',
+      technicalNotes: '',
+      recommendations: '',
+    });
     setFormResponses({});
+    setProvisionalOs(null);
     setAttachments([]);
     clearSignature();
+    clearClientSignature();
     setStartedAtIso(new Date().toISOString());
     setStatusMsg(
       online
@@ -549,6 +782,13 @@ export default function CampoOfflinePage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <a
+              href="/downloads/ima-campo.apk"
+              download="IMA-Campo-v1.0.apk"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F96302] hover:bg-orange-600 text-white text-xs font-bold transition"
+            >
+              Baixar APK Android
+            </a>
             <button
               type="button"
               onClick={() => downloadOfflineBundle(false)}
@@ -583,7 +823,7 @@ export default function CampoOfflinePage() {
                 Iniciar Atividade de Campo
               </h2>
               <div className="text-[11px] text-slate-400">
-                Início registrado: {new Date(startedAtIso).toLocaleTimeString('pt-BR')}
+                Início registrado: {startedAtIso ? new Date(startedAtIso).toLocaleTimeString('pt-BR') : '--:--:--'}
               </div>
             </div>
             <button
@@ -682,6 +922,48 @@ export default function CampoOfflinePage() {
                 <option key={eq.id} value={eq.id}>{eq.manufacturer} {eq.model}</option>
               ))}
             </select>
+          </div>
+
+          {/* Status Operacional p/ Mapa de Operação */}
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+            <label className="block text-xs font-bold text-slate-200 uppercase">
+              Situação Operacional (alimenta o Mapa de Operação) *
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { val: 'OPERANDO_OK' as const, label: '🟢 Operando OK', cls: 'bg-emerald-600 border-emerald-400 text-white' },
+                { val: 'COM_RESTRICAO' as const, label: '🟡 Com Restrição', cls: 'bg-amber-500 border-amber-300 text-slate-950' },
+                { val: 'PARALISADO' as const, label: '🔴 Paralisado', cls: 'bg-red-600 border-red-400 text-white' },
+              ].map((st) => (
+                <button
+                  key={st.val}
+                  type="button"
+                  onClick={() => setForm({ ...form, equipmentStatusObserved: st.val })}
+                  className={`px-2 py-2.5 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                    form.equipmentStatusObserved === st.val
+                      ? st.cls
+                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            {(form.equipmentStatusObserved === 'COM_RESTRICAO' ||
+              form.equipmentStatusObserved === 'PARALISADO') && (
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">
+                  Motivo da {form.equipmentStatusObserved === 'PARALISADO' ? 'Paralisação' : 'Restrição'} *
+                </label>
+                <input
+                  required
+                  value={form.statusReason}
+                  onChange={(e) => setForm({ ...form, statusReason: e.target.value })}
+                  placeholder="Ex: Lâmina quebrada, desgaste severo, falta de peça, emenda danificada..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                />
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -885,15 +1167,18 @@ export default function CampoOfflinePage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Vincular a OS Aberta (opcional)
+              <label className="block text-xs font-bold text-amber-300 mb-1">
+                Ordem de Serviço * (obrigatória para histórico)
               </label>
               <select
                 value={form.workOrderId}
-                onChange={(e) => setForm({ ...form, workOrderId: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm"
+                onChange={(e) => {
+                  setProvisionalOs(null);
+                  applyLinkedWorkOrder(e.target.value);
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-amber-500/60 text-sm"
               >
-                <option value="">Sem OS vinculada (avulsa)</option>
+                <option value="">— Selecione uma OS aberta ou clique em &quot;Abrir OS em Campo&quot; —</option>
                 {(bundle?.workOrders ?? [])
                   .filter((w) => w.status !== 'CONCLUIDA' && w.status !== 'CANCELADA')
                   .map((w) => (
@@ -902,6 +1187,19 @@ export default function CampoOfflinePage() {
                     </option>
                   ))}
               </select>
+              {form.workOrderId ? (
+                <div className="text-[11px] text-emerald-400 font-semibold mt-1">
+                  ✓ OS vinculada — será concluída automaticamente ao finalizar este serviço.
+                </div>
+              ) : provisionalOs ? (
+                <div className="text-[11px] text-amber-300 font-semibold mt-1">
+                  ⏳ Nova OS offline reservada (&quot;{provisionalOs.description.slice(0, 40)}&quot;) — será aberta ao sincronizar.
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 mt-1">
+                  Todo serviço exige uma OS vinculada ou aberta pelo executante para manter o histórico completo.
+                </div>
+              )}
             </div>
           </div>
 
@@ -930,7 +1228,74 @@ export default function CampoOfflinePage() {
             className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm"
           />
 
-          {/* GPS + Photo/Video Attachments */}
+          {/* Dados da OM e Equipe (Padrão Relatório Diário IMA) */}
+          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2.5">
+            <div className="text-[11px] font-bold text-[#38BDF8] uppercase">
+              Identificação do Serviço &amp; Equipe
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                placeholder="Consultor responsável"
+                value={form.consultantName}
+                onChange={(e) => setForm({ ...form, consultantName: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+              />
+              <input
+                placeholder="Equipe executante (separar por vírgula)"
+                value={form.executorsTeamText}
+                onChange={(e) => setForm({ ...form, executorsTeamText: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+              />
+              <input
+                placeholder="Nº da OM (cliente)"
+                value={form.clientWorkOrderRef}
+                onChange={(e) => setForm({ ...form, clientWorkOrderRef: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+              />
+              <select
+                value={form.workOrderType}
+                onChange={(e) => setForm({ ...form, workOrderType: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+              >
+                <option value="Programada">OM: Programada</option>
+                <option value="Corretiva">OM: Corretiva</option>
+                <option value="Emergencial">OM: Emergencial</option>
+                <option value="Preditiva">OM: Preditiva</option>
+              </select>
+              <input
+                placeholder="Material de desgaste (ex: Guias de Vedação)"
+                value={form.wearMaterialDescription}
+                onChange={(e) => setForm({ ...form, wearMaterialDescription: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Qtd. peças"
+                  value={form.partQuantity}
+                  onChange={(e) => setForm({ ...form, partQuantity: e.target.value })}
+                  className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Próx. troca (dias)"
+                  value={form.nextSwapDays}
+                  onChange={(e) => setForm({ ...form, nextSwapDays: e.target.value })}
+                  className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                />
+              </div>
+            </div>
+            <input
+              placeholder="Responsável da área (cliente)"
+              value={form.areaResponsibleName}
+              onChange={(e) => setForm({ ...form, areaResponsibleName: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+            />
+          </div>
+
+          {/* GPS + Photo/Video Attachments by Stage (ANTES / DEPOIS / SMS) */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -941,16 +1306,20 @@ export default function CampoOfflinePage() {
                 <MapPin className="w-3.5 h-3.5 text-[#F96302]" />
                 {coords ? `GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}` : 'Capturar GPS'}
               </button>
-              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-sky-700/60 text-xs cursor-pointer">
                 <Camera className="w-3.5 h-3.5 text-[#38BDF8]" />
-                Fotos / Vídeos ({attachments.length})
-                <input
-                  type="file"
-                  accept="image/*,video/*"
-                  multiple
-                  onChange={handleMediaUpload}
-                  className="hidden"
-                />
+                Antes ({attachments.filter((a) => a.photoStage === 'BEFORE').length})
+                <input type="file" accept="image/*" multiple onChange={(e) => handleMediaUpload(e, 'BEFORE')} className="hidden" />
+              </label>
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-emerald-700/60 text-xs cursor-pointer">
+                <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                Depois ({attachments.filter((a) => a.photoStage === 'AFTER').length})
+                <input type="file" accept="image/*" multiple onChange={(e) => handleMediaUpload(e, 'AFTER')} className="hidden" />
+              </label>
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 border border-amber-700/60 text-xs cursor-pointer">
+                <Camera className="w-3.5 h-3.5 text-amber-400" />
+                SMS/Docs ({attachments.filter((a) => a.photoStage === 'SAFETY_DOC').length})
+                <input type="file" accept="image/*,application/pdf" multiple onChange={(e) => handleMediaUpload(e, 'SAFETY_DOC')} className="hidden" />
               </label>
               <input
                 required
@@ -968,8 +1337,8 @@ export default function CampoOfflinePage() {
                     key={`${att.fileName}-${idx}`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[11px]"
                   >
-                    <span className="truncate max-w-[160px]">
-                      [{att.category}] {att.fileName}
+                    <span className="truncate max-w-[180px]">
+                      [{att.photoStage === 'BEFORE' ? 'ANTES' : att.photoStage === 'AFTER' ? 'DEPOIS' : att.photoStage === 'SAFETY_DOC' ? 'SMS' : att.category}] {att.fileName}
                     </span>
                     <button
                       type="button"
@@ -1007,6 +1376,32 @@ export default function CampoOfflinePage() {
               onPointerMove={handleSigMove}
               onPointerUp={handleSigUp}
               onPointerLeave={handleSigUp}
+              className="w-full h-28 rounded-lg bg-white border border-slate-600 touch-none cursor-crosshair"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-300 font-semibold">
+                Assinatura do Responsável da Área / Cliente (opcional — incluída no PDF)
+              </span>
+              <button
+                type="button"
+                onClick={clearClientSignature}
+                className="inline-flex items-center gap-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                Limpar
+              </button>
+            </div>
+            <canvas
+              ref={clientCanvasRef}
+              width={560}
+              height={120}
+              onPointerDown={handleClientSigDown}
+              onPointerMove={handleClientSigMove}
+              onPointerUp={handleClientSigUp}
+              onPointerLeave={handleClientSigUp}
               className="w-full h-28 rounded-lg bg-white border border-slate-600 touch-none cursor-crosshair"
             />
           </div>
@@ -1084,6 +1479,83 @@ export default function CampoOfflinePage() {
           )}
         </div>
       </main>
+
+      {fieldWoModal.open && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+          <form
+            onSubmit={submitFieldWorkOrder}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl text-slate-100"
+          >
+            <div className="px-4 py-3 bg-[#0B325B] flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <Wrench className="w-4 h-4 text-[#F96302]" />
+                <span>Abrir Ordem de Serviço em Campo</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFieldWoModal((prev) => ({ ...prev, open: false }))}
+                className="text-slate-300 hover:text-white cursor-pointer text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 mb-1">Descrição da demanda *</label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={5}
+                  value={fieldWoModal.description}
+                  onChange={(e) => setFieldWoModal({ ...fieldWoModal, description: e.target.value })}
+                  placeholder="Descreva a falha, necessidade de troca ou intervenção identificada..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1">Prioridade</label>
+                  <select
+                    value={fieldWoModal.priority}
+                    onChange={(e) => setFieldWoModal({ ...fieldWoModal, priority: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                  >
+                    <option value="BAIXA">Baixa</option>
+                    <option value="MEDIA">Média</option>
+                    <option value="ALTA">Alta</option>
+                    <option value="CRITICA">Crítica</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">OM Cliente (opcional)</label>
+                  <input
+                    value={fieldWoModal.clientWorkOrderRef}
+                    onChange={(e) => setFieldWoModal({ ...fieldWoModal, clientWorkOrderRef: e.target.value })}
+                    placeholder="Ex: OM-444010"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setFieldWoModal((prev) => ({ ...prev, open: false }))}
+                  className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={fieldWoModal.busy}
+                  className="px-4 py-2 rounded-lg bg-[#F96302] hover:bg-orange-600 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {fieldWoModal.busy ? 'Abrindo OS...' : 'Abrir e Vincular OS'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

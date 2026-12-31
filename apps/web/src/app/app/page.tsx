@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { ClientBrandIcon } from '@/components/AssetTree';
+import { OperationsMapPanel } from '@/components/OperationsMapPanel';
 import { apiFetch } from '@/lib/api';
 
 interface CostConfig {
@@ -175,9 +176,9 @@ function shortComponentName(name: string): string {
 function oppStatusBadge(status: string) {
   switch (status) {
     case 'PROPOSTA_ENVIADA':
-    case 'FECHADA_GANHA':
+    case 'GANHA':
       return {
-        label: status === 'FECHADA_GANHA' ? 'Implantada' : 'Em implantação',
+        label: status === 'GANHA' ? 'Implantada' : 'Em implantação',
         className: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
         icon: Settings,
       };
@@ -759,6 +760,14 @@ export default function ExecutiveDashboardPage() {
             />
           </div>
 
+          {/* MAPA DE OPERAÇÃO — BRASIL (EMBEDDED IN DASHBOARD GERENCIAL) */}
+          <OperationsMapPanel
+            embedded
+            externalClientId={appliedFilters.clientId}
+            externalUnitId={appliedFilters.unitId}
+            externalAreaId={appliedFilters.areaId}
+          />
+
           {/* ROW 1: Status dos Componentes IMA | Próximas Substituições | Desempenho dos Produtos */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
             {/* Card 1: Status dos Componentes IMA */}
@@ -1130,11 +1139,11 @@ export default function ExecutiveDashboardPage() {
                 <table className="w-full text-[11px] text-left">
                   <thead>
                     <tr className="bg-[#EAF2FA] text-[#0B325B] font-bold whitespace-nowrap">
-                      <th className="px-2 py-1.5 rounded-l-md">Cliente / Unidade</th>
-                      <th className="px-1.5 py-1.5">TAG</th>
-                      <th className="px-1.5 py-1.5">Componente</th>
-                      <th className="px-1.5 py-1.5 text-center">Desgaste</th>
-                      <th className="px-2 py-1.5 text-right rounded-r-md">Previsão Troca</th>
+                      <th className="px-1.5 py-1.5 rounded-l-md">Cliente / Unid.</th>
+                      <th className="px-1 py-1.5">TAG</th>
+                      <th className="px-1 py-1.5">Comp.</th>
+                      <th className="px-1 py-1.5 text-center">Desg.</th>
+                      <th className="px-1.5 py-1.5 text-right rounded-r-md">Prev.</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1163,21 +1172,21 @@ export default function ExecutiveDashboardPage() {
                             }
                             className="hover:bg-sky-50/70 transition cursor-pointer whitespace-nowrap"
                           >
-                            <td className="px-2 py-2 font-semibold text-slate-800 max-w-[130px] truncate">
+                            <td className="px-1.5 py-2 font-semibold text-slate-800 max-w-[100px] truncate">
                               {eq.clientName} – {eq.unitName}
                             </td>
-                            <td className="px-1.5 py-2 font-bold text-slate-900">{eq.tagCode}</td>
-                            <td className="px-1.5 py-2 text-slate-700 max-w-[110px] truncate">
+                            <td className="px-1 py-2 font-bold text-slate-900">{eq.tagCode}</td>
+                            <td className="px-1 py-2 text-slate-700 max-w-[82px] truncate">
                               {shortComponentName(eq.component)}
                             </td>
-                            <td className="px-1.5 py-2 text-center">
+                            <td className="px-1 py-2 text-center">
                               <span
-                                className={`inline-block px-2 py-0.5 rounded font-extrabold text-[10.5px] ${pillCls}`}
+                                className={`inline-block px-1.5 py-0.5 rounded font-extrabold text-[10px] ${pillCls}`}
                               >
                                 {pct}%
                               </span>
                             </td>
-                            <td className="px-2 py-2 text-right font-semibold text-slate-700">
+                            <td className="px-1.5 py-2 text-right font-semibold text-slate-700 text-[10.5px]">
                               {eq.projectedDate
                                 ? new Date(eq.projectedDate).toLocaleDateString('pt-BR')
                                 : '—'}
@@ -1204,13 +1213,11 @@ export default function ExecutiveDashboardPage() {
                 <table className="w-full text-[11.5px] text-left">
                   <thead>
                     <tr className="bg-[#EAF2FA] text-[#0B325B] font-bold whitespace-nowrap">
-                      <th className="px-2.5 py-1.5 rounded-l-md">Cliente</th>
-                      <th className="px-2 py-1.5 text-center">Unidades</th>
-                      <th className="px-2 py-1.5 text-center">Transportadores</th>
-                      <th className="px-2 py-1.5 text-center">Componentes</th>
-                      <th className="px-2.5 py-1.5 text-center rounded-r-md">
-                        Vida Útil Média (h)
-                      </th>
+                      <th className="px-2 py-1.5 rounded-l-md">Cliente</th>
+                      <th className="px-1.5 py-1.5 text-center">Unid.</th>
+                      <th className="px-1.5 py-1.5 text-center">Transp.</th>
+                      <th className="px-1.5 py-1.5 text-center">Comp.</th>
+                      <th className="px-2 py-1.5 text-center rounded-r-md">Vida (h)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

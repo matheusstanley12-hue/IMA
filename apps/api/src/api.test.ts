@@ -567,6 +567,93 @@ test('Proflux API full end-to-end industrial workflow, security, and regression 
     });
     assert.equal(execCrossRes.statusCode, 403);
 
+    // Invalid UUID params return clean 400 (not 500)
+    assert.equal(
+      (await app.inject({ method: 'GET', url: '/api/tags/not-a-uuid/details', headers: adminHeaders })).statusCode,
+      400
+    );
+    assert.equal(
+      (await app.inject({ method: 'GET', url: '/api/reports/not-a-uuid/pdf', headers: adminHeaders })).statusCode,
+      400
+    );
+    assert.equal(
+      (await app.inject({ method: 'PATCH', url: '/api/alerts/not-a-uuid/status', headers: adminHeaders, payload: { status: 'RESOLVIDO' } })).statusCode,
+      400
+    );
+
+    // Alert parameters redact SMTP/WhatsApp/cost secrets for non-config roles (CLIENT)
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/alerts/parameters',
+      headers: adminHeaders,
+      payload: {
+        greenMinPercent: 60,
+        yellowMinPercent: 40,
+        noReportAlertDays: 60,
+        escalationAlertDays: 90,
+        emailEnabled: true,
+        emailConfigJson: { host: 'smtp.secret.local', user: 'alertas' },
+      },
+    });
+    const clientParamsRes = await app.inject({
+      method: 'GET',
+      url: '/api/alerts/parameters',
+      headers: clientBHeaders,
+    });
+    assert.equal(clientParamsRes.statusCode, 403);
+
+    const inspectorParamsRes = await app.inject({
+      method: 'GET',
+      url: '/api/alerts/parameters',
+      headers: inspectorHeaders,
+    });
+    assert.equal(inspectorParamsRes.statusCode, 200);
+    assert.deepEqual(inspectorParamsRes.json().parameters.emailConfigJson, {});
+
+    // Forbidden clientId on GET /api/alerts returns 403 for scoped inspector
+    assert.equal(
+      (await app.inject({ method: 'GET', url: `/api/alerts?clientId=${clientB.id}`, headers: inspectorHeaders })).statusCode,
+      403
+    );
+
+    // Short password on PATCH /api/users/:id returns 400 instead of silently ignoring
+    assert.equal(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/users/${inspectorId}`,
+          headers: adminHeaders,
+          payload: { password: '123' },
+        })
+      ).statusCode,
+      400
+    );
+
+    // Admin cannot deactivate themselves
+    assert.equal(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/users/${loginRes.json().user.id}`,
+          headers: adminHeaders,
+          payload: { active: false },
+        })
+      ).statusCode,
+      400
+    );
+
+    // Deleting nonexistent unit returns 404 (not 200)
+    assert.equal(
+      (
+        await app.inject({
+          method: 'DELETE',
+          url: '/api/units/00000000-0000-0000-0000-000000000000',
+          headers: adminHeaders,
+        })
+      ).statusCode,
+      404
+    );
+
     // Filter options stay complete for instant frontend cascading even when clientId filter is active
     const execFilteredRes = await app.inject({
       method: 'GET',
@@ -625,6 +712,320 @@ test('Proflux API full end-to-end industrial workflow, security, and regression 
     assert.ok(compsAfter.some((c) => c.failureMode === 'Programada' && c.status === 'SUBSTITUIDO'));
     assert.ok(compsAfter.some((c) => c.status === 'ATIVO' && c.initialThicknessMm === 100));
 
+    // After scheduled blade replacement, executive dashboard MUST show operational (not stale pre-swap 32%!)
+    const execAfterSwapRes = await app.inject({
+      method: 'GET',
+      url: `/api/dashboard/executive?period=6m&clientId=${clientA.id}`,
+      headers: adminHeaders,
+    });
+    assert.equal(execAfterSwapRes.statusCode, 200);
+    assert.ok(execAfterSwapRes.json().statusComponentes.operacional >= 1);
+    assert.equal(execAfterSwapRes.json().statusComponentes.critico, 0);
+
+    // Invalid UUIDs MUST return 400 (never PostgreSQL 500)
+    for (const badPath of [
+      '/api/equipments/not-a-uuid/history',
+      '/api/portal/summary?clientId=not-a-uuid',
+      '/api/units?clientId=not-a-uuid',
+      '/api/areas?unitId=not-a-uuid',
+      '/api/tags?clientId=not-a-uuid',
+      '/api/equipments?tagId=not-a-uuid',
+      '/api/dashboard/operational?clientId=not-a-uuid',
+      '/api/dashboard/executive?clientId=not-a-uuid',
+      '/api/reports?clientId=not-a-uuid',
+      '/api/work-orders?clientId=not-a-uuid',
+      '/api/activities?clientId=not-a-uuid',
+      '/api/reliability/overview?clientId=not-a-uuid',
+    ]) {
+      assert.equal(
+        (await app.inject({ method: 'GET', url: badPath, headers: adminHeaders })).statusCode,
+        400,
+        `Expected 400 for GET ${badPath}`
+      );
+    }
+    assert.equal(
+      (await app.inject({ method: 'PATCH', url: '/api/clients/not-a-uuid', headers: adminHeaders, payload: {} })).statusCode,
+      400
+    );
+    assert.equal(
+      (await app.inject({ method: 'DELETE', url: '/api/clients/not-a-uuid', headers: adminHeaders })).statusCode,
+      400
+    );
+
+    // Inverted alert escalation threshold MUST return 400
+    assert.equal(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: '/api/alerts/parameters',
+          headers: adminHeaders,
+          payload: { greenMinPercent: 60, yellowMinPercent: 40, noReportAlertDays: 90, escalationAlertDays: 30 },
+        })
+      ).statusCode,
+      400
+    );
+
+    // Corrupt non-Excel file upload MUST return 400 (never 200)
+    const boundary = '----profluxtestboundary';
+    const corruptBody = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="bad.xlsx"\r\nContent-Type: application/octet-stream\r\n\r\nnot-an-excel-file\r\n--${boundary}--\r\n`
+    );
+    const badExcelRes = await app.inject({
+      method: 'POST',
+      url: '/api/hierarchy/import-excel',
+      headers: {
+        ...adminHeaders,
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+      },
+      payload: corruptBody,
+    });
+    assert.equal(badExcelRes.statusCode, 400);
+
+    // Operations Map reflects explicit checklist statuses (PARALISADO -> COM_RESTRICAO -> OPERANDO_OK)
+    const stoppedActRes = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers: adminHeaders,
+      payload: {
+        clientId: clientA.id,
+        unitId: unitA.id,
+        areaId: areaA.id,
+        tagId: tagA.id,
+        equipmentId: eqA.id,
+        activityType: 'INSPECAO',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        remainingConditionPercent: 45,
+        equipmentStatusObserved: 'PARALISADO',
+        statusReason: 'Emenda rompida no tambor de descarga',
+        technicalNotes: 'Paralisação imediata para segurança operacional.',
+      },
+    });
+    assert.equal(stoppedActRes.statusCode, 201);
+
+    const mapRes = await app.inject({
+      method: 'GET',
+      url: `/api/operations-map?clientId=${clientA.id}`,
+      headers: adminHeaders,
+    });
+    assert.equal(mapRes.statusCode, 200);
+    const mapJson = mapRes.json();
+    assert.equal(mapJson.summary.paralisado, 1);
+    const stoppedItem = mapJson.items.find((it: { equipmentId: string }) => it.equipmentId === eqA.id);
+    assert.equal(stoppedItem.mapStatus, 'PARALISADO');
+    assert.equal(stoppedItem.statusReason, 'Emenda rompida no tambor de descarga');
+    assert.ok(Boolean(stoppedItem.executorName));
+
+    assert.equal(
+      (await app.inject({ method: 'GET', url: '/api/operations-map?clientId=not-a-uuid', headers: adminHeaders })).statusCode,
+      400
+    );
+
+    // Ewitec-equivalent enriched checklist (wearPercent inversion, Ewitec metadata, stage-tagged photos & PDF)
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const ewitecRes = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers: adminHeaders,
+      payload: {
+        clientId: clientA.id,
+        unitId: unitA.id,
+        areaId: areaA.id,
+        tagId: tagA.id,
+        equipmentId: eqA.id,
+        activityType: 'SUBSTITUICAO_LAMINA',
+        startedAt: new Date(Date.now() - 30 * 60_000).toISOString(),
+        finishedAt: new Date().toISOString(),
+        equipmentStatusObserved: 'COM_RESTRICAO',
+        statusReason: 'Guia lateral substituída; acompanhar tensionamento por 7 dias',
+        consultantName: 'Carlos Silva',
+        executorsTeam: ['João Pereira', 'Marcos Lima'],
+        clientWorkOrderRef: 'OM-444010',
+        workOrderType: 'CORRETIVA PROGRAMADA',
+        wearMaterialDescription: 'Guia de Vedação - Guia lateral 1000x150x45',
+        partQuantity: 8,
+        wearPercent: 100,
+        nextSwapDays: 90,
+        areaResponsibleName: 'Giovani',
+        technicalNotes: 'Substituição completa das 8 peças com ajuste de alinhamento.',
+        recommendations: 'Reinspecionar em 90 dias.',
+        signatureDataUrl: tinyPngDataUrl,
+        media: [
+          {
+            category: 'PHOTO',
+            photoStage: 'BEFORE',
+            fileName: 'antes.png',
+            mimeType: 'image/png',
+            dataBase64: tinyPngDataUrl,
+            caption: 'Desgaste inicial',
+          },
+          {
+            category: 'PHOTO',
+            photoStage: 'AFTER',
+            fileName: 'depois.png',
+            mimeType: 'image/png',
+            dataBase64: tinyPngDataUrl,
+            caption: 'Após troca',
+          },
+          {
+            category: 'PHOTO',
+            photoStage: 'SAFETY_DOC',
+            fileName: 'sms.png',
+            mimeType: 'image/png',
+            dataBase64: tinyPngDataUrl,
+            caption: 'PT assinada',
+          },
+        ],
+      },
+    });
+    assert.equal(ewitecRes.statusCode, 201);
+    const ewitecBody = ewitecRes.json();
+    assert.equal(ewitecBody.activity.remainingConditionPercent, 0);
+
+    const ewitecMapRes = await app.inject({
+      method: 'GET',
+      url: `/api/operations-map?clientId=${clientA.id}`,
+      headers: adminHeaders,
+    });
+    assert.equal(ewitecMapRes.statusCode, 200);
+    const ewitecItem = ewitecMapRes.json().items.find((it: { equipmentId: string }) => it.equipmentId === eqA.id);
+    assert.equal(ewitecItem.mapStatus, 'COM_RESTRICAO');
+    assert.equal(ewitecItem.consultantName, 'Carlos Silva');
+    assert.deepEqual(ewitecItem.executorsTeam, ['João Pereira', 'Marcos Lima']);
+    assert.equal(ewitecItem.clientWorkOrderRef, 'OM-444010');
+    assert.equal(ewitecItem.workOrderType, 'CORRETIVA PROGRAMADA');
+    assert.equal(ewitecItem.wearMaterialDescription, 'Guia de Vedação - Guia lateral 1000x150x45');
+    assert.equal(ewitecItem.partQuantity, 8);
+    assert.equal(ewitecItem.wearPercent, 100);
+    assert.equal(ewitecItem.remainingConditionPercent, 0);
+    assert.equal(ewitecItem.nextSwapDays, 90);
+    assert.equal(ewitecItem.areaResponsibleName, 'Giovani');
+    assert.deepEqual(ewitecItem.photoCounts, { before: 1, after: 1, safetyDoc: 1, total: 3 });
+
+    const ewitecPdfRes = await app.inject({
+      method: 'GET',
+      url: `/api/reports/${ewitecBody.report.id}/pdf`,
+      headers: adminHeaders,
+    });
+    assert.equal(ewitecPdfRes.statusCode, 200);
+    assert.equal(ewitecPdfRes.headers['content-type'], 'application/pdf');
+    const ewitecPdfText = ewitecPdfRes.rawPayload.toString('latin1');
+    assert.ok(ewitecPdfText.startsWith('%PDF-'));
+    // Must not generate extra blank trailing pages for 3 tiny photos
+    const pageMatches = ewitecPdfText.match(/\/Type\s*\/Page\b(?!s)/g) ?? [];
+    assert.ok(pageMatches.length <= 2, `Expected compact <=2 page PDF, got ${pageMatches.length} pages`);
+
+    // End-to-end OS <-> Map <-> Checklist automatic completion & history audit
+    const mapWoCreate = await app.inject({
+      method: 'POST',
+      url: '/api/work-orders',
+      headers: adminHeaders,
+      payload: {
+        clientId: clientA.id,
+        unitId: unitA.id,
+        areaId: areaA.id,
+        tagId: tagA.id,
+        equipmentId: eqA.id,
+        priority: 'CRITICA',
+        activityType: 'SUBSTITUICAO_LAMINA',
+        description: 'Atendimento emergencial disparado direto do Mapa de Operação.',
+      },
+    });
+    assert.equal(mapWoCreate.statusCode, 201);
+    const linkedWo = mapWoCreate.json();
+
+    const mapWithWoRes = await app.inject({
+      method: 'GET',
+      url: `/api/operations-map?clientId=${clientA.id}`,
+      headers: adminHeaders,
+    });
+    assert.equal(mapWithWoRes.statusCode, 200);
+    const eqWithWo = mapWithWoRes.json().items.find((it: { equipmentId: string }) => it.equipmentId === eqA.id);
+    assert.ok(eqWithWo.activeWorkOrder);
+    assert.equal(eqWithWo.activeWorkOrder.orderNumber, linkedWo.orderNumber);
+
+    const closeViaFieldRes = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers: adminHeaders,
+      payload: {
+        workOrderId: linkedWo.id,
+        clientId: clientA.id,
+        unitId: unitA.id,
+        areaId: areaA.id,
+        tagId: tagA.id,
+        equipmentId: eqA.id,
+        activityType: 'INSPECAO',
+        status: 'CONCLUIDA',
+        startedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+        finishedAt: new Date().toISOString(),
+        equipmentStatusObserved: 'OPERANDO_OK',
+        statusReason: 'Equipamento normalizado após ajuste.',
+        technicalNotes: 'Validado em campo e liberado para operação.',
+      },
+    });
+    assert.equal(closeViaFieldRes.statusCode, 201);
+
+    const woHistRes = await app.inject({
+      method: 'GET',
+      url: `/api/work-orders/${linkedWo.id}/history`,
+      headers: adminHeaders,
+    });
+    assert.equal(woHistRes.statusCode, 200);
+    assert.equal(woHistRes.json().workOrder.status, 'CONCLUIDA');
+    assert.ok(
+      woHistRes.json().history.some(
+        (h: { toStatus: string; notes: string | null }) =>
+          h.toStatus === 'CONCLUIDA' && (h.notes ?? '').includes('automaticamente pelo checklist')
+      )
+    );
+
+    const mapAfterCloseRes = await app.inject({
+      method: 'GET',
+      url: `/api/operations-map?clientId=${clientA.id}`,
+      headers: adminHeaders,
+    });
+    const eqAfterClose = mapAfterCloseRes.json().items.find((it: { equipmentId: string }) => it.equipmentId === eqA.id);
+    assert.equal(eqAfterClose.activeWorkOrder, null);
+    assert.equal(eqAfterClose.mapStatus, 'OPERANDO_OK');
+
+    // Submitting a new service WITHOUT workOrderId MUST auto-open a Work Order + audit history!
+    const unscheduledRes = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers: adminHeaders,
+      payload: {
+        clientId: clientA.id,
+        unitId: unitA.id,
+        areaId: areaA.id,
+        tagId: tagA.id,
+        equipmentId: eqA.id,
+        activityType: 'INSPECAO',
+        status: 'CONCLUIDA',
+        startedAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+        finishedAt: new Date().toISOString(),
+        equipmentStatusObserved: 'COM_RESTRICAO',
+        statusReason: 'Inspeção avulsa deve gerar OS obrigatória no histórico',
+      },
+    });
+    assert.equal(unscheduledRes.statusCode, 201);
+    const autoBody = unscheduledRes.json();
+    assert.ok(autoBody.activity.workOrderId);
+    assert.ok(autoBody.workOrder);
+    assert.equal(autoBody.workOrder.openedFromField, true);
+    assert.equal(autoBody.workOrder.priority, 'ALTA');
+    assert.equal(autoBody.workOrder.status, 'CONCLUIDA');
+
+    const autoHistRes = await app.inject({
+      method: 'GET',
+      url: `/api/work-orders/${autoBody.activity.workOrderId}/history`,
+      headers: adminHeaders,
+    });
+    assert.equal(autoHistRes.statusCode, 200);
+    assert.ok(autoHistRes.json().history.some((h: { toStatus: string }) => h.toStatus === 'ABERTA'));
+    assert.ok(autoHistRes.json().history.some((h: { toStatus: string }) => h.toStatus === 'CONCLUIDA'));
+
     // 11. Deleting client cascades cleanly across all linked tables without FK errors
     const delClientRes = await app.inject({
       method: 'DELETE',
@@ -633,6 +1034,190 @@ test('Proflux API full end-to-end industrial workflow, security, and regression 
     });
     assert.equal(delClientRes.statusCode, 200);
     assert.equal(delClientRes.json().deleted, true);
+  } finally {
+    await app.close();
+    await dbCtx.close();
+  }
+});
+
+test('APK Android exact contract: offline queue, auto-OS creation, retry idempotency, and full system sync', async () => {
+  process.env.NODE_ENV = 'test';
+  const dbCtx = await createDatabaseContext({ pgliteDir: 'memory://' });
+  const app = await buildApp(dbCtx);
+
+  try {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { email: 'admin@proflux.com.br', password: 'Proflux@2026' },
+    });
+    assert.equal(loginRes.statusCode, 200);
+    const headers = { authorization: `Bearer ${loginRes.json().token}` };
+
+    // Setup hierarchy (Client -> Unit PA/Parauapebas -> Area -> TAG -> Equipment)
+    const client = (await app.inject({
+      method: 'POST',
+      url: '/api/clients',
+      headers,
+      payload: { legalName: 'Vale S.A.', tradeName: 'VALE', cnpj: '33.592.510/0001-54', segment: 'Mineração' },
+    })).json();
+    const unit = (await app.inject({
+      method: 'POST',
+      url: '/api/units',
+      headers,
+      payload: { clientId: client.id, name: 'Carajás', code: 'CKS', city: 'Parauapebas', state: 'PA' },
+    })).json();
+    const area = (await app.inject({
+      method: 'POST',
+      url: '/api/areas',
+      headers,
+      payload: { unitId: unit.id, name: 'Britagem', code: 'BR-01' },
+    })).json();
+    const tag = (await app.inject({
+      method: 'POST',
+      url: '/api/tags',
+      headers,
+      payload: {
+        unitId: unit.id,
+        areaId: area.id,
+        code: 'TC-1201',
+        name: 'Transportador 1201',
+        conveyorName: 'TC-1201',
+        beltWidthMm: 1524,
+        dailyOperatingHours: 20,
+      },
+    })).json();
+    const eq = (await app.inject({
+      method: 'POST',
+      url: '/api/equipments',
+      headers,
+      payload: {
+        tagId: tag.id,
+        manufacturer: 'IMA',
+        model: 'PU12',
+        equipmentType: 'Raspador',
+        scraperPosition: 'PRIMARIO',
+        bladeModel: 'LAM-PU12',
+        bladeMaterial: 'Poliuretano 90A',
+        bladeQuantity: 8,
+        supplyMode: 'VENDA',
+      },
+    })).json();
+
+    // 1. APK downloads offline bundle
+    const bundleRes = await app.inject({ method: 'GET', url: '/api/field/offline-bundle', headers });
+    assert.equal(bundleRes.statusCode, 200);
+    const bundle = bundleRes.json();
+    assert.equal(bundle.clients.length, 1);
+    assert.equal(bundle.equipments.length, 1);
+    assert.ok(bundle.forms.length >= 1);
+
+    // 2. Simulate EXACT JSON payload emitted by apps/android-campo/assets/www/app.js + MainActivity.java while offline
+    const tinyJpg =
+      'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const apkClientUuid = crypto.randomUUID();
+    const apkPayload = {
+      clientUuid: apkClientUuid,
+      workOrderId: null, // Offline unscheduled service with inline "+ Abrir Nova OS"
+      clientId: client.id,
+      unitId: unit.id,
+      areaId: area.id,
+      tagId: tag.id,
+      equipmentId: eq.id,
+      activityType: 'INSPECAO',
+      formTemplateId: bundle.forms[0].id,
+      formVersion: bundle.forms[0].activeVersion,
+      startedAt: new Date(Date.now() - 25 * 60_000).toISOString(),
+      finishedAt: new Date().toISOString(),
+      latitude: -6.079,
+      longitude: -49.903,
+      technicalNotes: 'Inspeção executada offline em área sem sinal.',
+      recommendations: 'Programar troca imediata de 8 lâminas.',
+      measurements: { espessura_mm: 18 },
+      formResponses: { condicao_remanescente: 30, espessura_medida_mm: 18 },
+      remainingConditionPercent: 30,
+      wearPercent: 70,
+      operatingHoursAtEvent: 980,
+      beltConditionObserved: 'ATENCAO',
+      beltDamageNotes: 'Leve sulco lateral',
+      equipmentStatusObserved: 'PARALISADO',
+      statusReason: 'Lâmina rompida com risco à correia',
+      consultantName: 'Carlos Silva',
+      executorsTeam: ['João Campo', 'Pedro Técnico'],
+      clientWorkOrderRef: 'OM-998877',
+      workOrderType: 'Emergencial',
+      wearMaterialDescription: 'Lâmina PU12 1000x150x45',
+      partQuantity: 8,
+      nextSwapDays: 60,
+      areaResponsibleName: 'Marcos Eng.',
+      signatureDataUrl: tinyPng,
+      status: 'CONCLUIDA',
+      media: [
+        { fileName: 'before.jpg', mimeType: 'image/jpeg', category: 'PHOTO', photoStage: 'BEFORE', caption: 'Antes', dataBase64: tinyJpg },
+        { fileName: 'after.jpg', mimeType: 'image/jpeg', category: 'PHOTO', photoStage: 'AFTER', caption: 'Depois', dataBase64: tinyJpg },
+        { fileName: 'sms.jpg', mimeType: 'image/jpeg', category: 'PHOTO', photoStage: 'SAFETY_DOC', caption: 'PT', dataBase64: tinyJpg },
+      ],
+    };
+
+    // First sync (simulates APK MainActivity.java posting POST /api/activities on reconnect)
+    const firstSync = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers,
+      payload: apkPayload,
+    });
+    assert.equal(firstSync.statusCode, 201);
+    const s1 = firstSync.json();
+    assert.equal(s1.deduplicated, false);
+    assert.ok(s1.workOrder?.orderNumber?.startsWith('OS-'));
+    assert.equal(s1.workOrder.priority, 'CRITICA');
+    assert.equal(s1.workOrder.status, 'CONCLUIDA');
+    assert.ok(s1.report?.reportCode?.startsWith('REL-'));
+
+    // Retry exact same clientUuid (simulates radio drop before client got 200 OK!)
+    const retrySync = await app.inject({
+      method: 'POST',
+      url: '/api/activities',
+      headers,
+      payload: apkPayload,
+    });
+    assert.equal(retrySync.statusCode, 200);
+    const s2 = retrySync.json();
+    assert.equal(s2.deduplicated, true);
+    assert.equal(s2.report?.reportCode, s1.report.reportCode);
+    assert.equal(s2.workOrder?.orderNumber, s1.workOrder.orderNumber);
+
+    // Assert ZERO duplicates in DB across activities, work orders & reports
+    assert.equal((await app.inject({ method: 'GET', url: '/api/activities', headers })).json().items.length, 1);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/work-orders', headers })).json().items.length, 1);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/reports', headers })).json().items.length, 1);
+
+    // Assert ALL downstream modules updated instantly from that single APK sync!
+    const mapRes = (await app.inject({ method: 'GET', url: '/api/operations-map', headers })).json();
+    assert.equal(mapRes.summary.paralisado, 1);
+    assert.equal(mapRes.items[0].state, 'PA');
+    assert.equal(mapRes.items[0].wearPercent, 70);
+    assert.deepEqual(mapRes.items[0].photoCounts, { before: 1, after: 1, safetyDoc: 1, total: 3 });
+
+    const execDash = (await app.inject({ method: 'GET', url: '/api/dashboard/executive?period=6m', headers })).json();
+    assert.equal(execDash.kpis.inspecoesPeriodo, 1);
+    assert.equal(execDash.statusComponentes.critico, 8); // bladeQuantity = 8 critical IMA components!
+
+    const opDash = (await app.inject({ method: 'GET', url: '/api/dashboard/operational', headers })).json();
+    assert.equal(opDash.kpis.totalInspections, 1);
+
+    const comm = (await app.inject({ method: 'GET', url: '/api/commercial/intelligence', headers })).json();
+    assert.ok(comm.opportunities.length >= 1);
+
+    const alertsRes = (await app.inject({ method: 'GET', url: '/api/alerts', headers })).json();
+    assert.ok(alertsRes.items.length >= 1);
+
+    const pdfRes = await app.inject({ method: 'GET', url: `/api/reports/${s1.report.id}/pdf`, headers });
+    assert.equal(pdfRes.statusCode, 200);
+    assert.equal(pdfRes.headers['content-type'], 'application/pdf');
+    assert.ok(pdfRes.rawPayload.subarray(0, 5).toString('utf8').startsWith('%PDF-'));
   } finally {
     await app.close();
     await dbCtx.close();

@@ -20,6 +20,13 @@ export const OPERATIONAL_CONDITIONS = [
 ] as const;
 export type OperationalCondition = (typeof OPERATIONAL_CONDITIONS)[number];
 
+export const EQUIPMENT_MAP_STATUSES = [
+  'OPERANDO_OK',
+  'COM_RESTRICAO',
+  'PARALISADO',
+] as const;
+export type EquipmentMapStatus = (typeof EQUIPMENT_MAP_STATUSES)[number];
+
 export const SCRAPER_POSITIONS = [
   'PRIMARIO',
   'SECUNDARIO',

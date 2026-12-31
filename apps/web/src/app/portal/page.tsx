@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, FileDown, LogOut, ShieldCheck } from 'lucide-react';
@@ -74,10 +74,13 @@ export default function ClientPortalPage() {
   const router = useRouter();
   const [session, setSessionState] = useState<StoredSession | null>(null);
   const [clients, setClients] = useState<Array<{ id: string; tradeName: string }>>([]);
+  const [clientsLoaded, setClientsLoaded] = useState(false);
+  const [loadingPortal, setLoadingPortal] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState('');
   const [data, setData] = useState<PortalSummary | null>(null);
   const [tab, setTab] = useState<PortalTab>('parque');
   const [error, setError] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     const s = getSession();
@@ -88,25 +91,36 @@ export default function ClientPortalPage() {
     setSessionState(s);
     if (s.user.role === 'CLIENT' && s.user.clientId) {
       setSelectedClientId(s.user.clientId);
-    } else if (s.user.role === 'ADMIN') {
+      setClientsLoaded(true);
+    } else if (s.user.role === 'ADMIN' || s.user.role === 'MANAGER') {
       apiFetch<{ items: Array<{ id: string; tradeName: string }> }>('/api/clients')
         .then((r) => {
           setClients(r.items);
           if (r.items[0]) setSelectedClientId(r.items[0].id);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setClientsLoaded(true));
+    } else {
+      setClientsLoaded(true);
     }
   }, [router]);
 
   const loadPortal = useCallback(async () => {
     if (!selectedClientId) return;
+    const seq = ++reqSeqRef.current;
+    setLoadingPortal(true);
     setError(null);
+    setData(null);
     try {
-      const qs = session?.user.role === 'ADMIN' ? `?clientId=${selectedClientId}` : '';
+      const qs = session?.user.role === 'ADMIN' || session?.user.role === 'MANAGER' ? `?clientId=${selectedClientId}` : '';
       const res = await apiFetch<PortalSummary>(`/api/portal/summary${qs}`);
+      if (seq !== reqSeqRef.current) return;
       setData(res);
     } catch (e) {
+      if (seq !== reqSeqRef.current) return;
       setError(e instanceof Error ? e.message : 'Erro ao carregar portal.');
+    } finally {
+      if (seq === reqSeqRef.current) setLoadingPortal(false);
     }
   }, [selectedClientId, session]);
 
@@ -130,7 +144,7 @@ export default function ClientPortalPage() {
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <header className="bg-[#04132B] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-[#2B7FFF]/40">
         <div className="flex items-center gap-3">
-          {session.user.role === 'ADMIN' && (
+          {(session.user.role === 'ADMIN' || session.user.role === 'MANAGER') && (
             <Link
               href="/app"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
@@ -153,7 +167,7 @@ export default function ClientPortalPage() {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          {session.user.role === 'ADMIN' && clients.length > 0 && (
+          {(session.user.role === 'ADMIN' || session.user.role === 'MANAGER') && clients.length > 0 && (
             <select
               value={selectedClientId}
               onChange={(e) => setSelectedClientId(e.target.value)}
@@ -194,9 +208,11 @@ export default function ClientPortalPage() {
         {!data ? (
           <div className="bg-white rounded-xl p-10 text-center text-slate-500 border border-slate-200 space-y-2">
             <div>
-              {selectedClientId ? 'Carregando dados do portal...' : 'Nenhum cliente vinculado/cadastrado ainda.'}
+              {!clientsLoaded || loadingPortal || selectedClientId
+                ? 'Carregando dados do portal...'
+                : 'Nenhum cliente vinculado/cadastrado ainda.'}
             </div>
-            {session.user.role === 'ADMIN' && !selectedClientId && (
+            {(session.user.role === 'ADMIN' || session.user.role === 'MANAGER') && clientsLoaded && !selectedClientId && (
               <Link href="/app/cadastros" className="inline-block text-xs font-bold text-[#2B7FFF] hover:underline">
                 Cadastrar primeiro cliente →
               </Link>

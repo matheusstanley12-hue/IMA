@@ -6,17 +6,26 @@ import type { AppDatabase } from '../db/index.js';
 import { alertParameters, alerts, clients, equipments, operationalUnits, workOrders } from '../db/schema.js';
 import { canAccessClient, requirePermission, resolveUserScope } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidUuid } from '../utils/validation.js';
+import { hasPermission } from '@proflux/shared';
 
 export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase) {
   app.get(
     '/api/alerts',
     { preHandler: [requirePermission('alerts:read')] },
-    async (request) => {
+    async (request, reply) => {
       const q = request.query as { status?: string; severity?: string; clientId?: string };
       const scope = await resolveUserScope(db, request.user);
 
+      if (q.clientId && !isValidUuid(q.clientId)) {
+        return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      }
+      if (q.clientId && !canAccessClient(scope, q.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
+      }
+
       const conditions = [];
-      if (q.clientId && canAccessClient(scope, q.clientId)) {
+      if (q.clientId) {
         conditions.push(eq(alerts.clientId, q.clientId));
       } else if (!scope.unrestricted) {
         if (scope.clientIds.length === 0) return { items: [] };
@@ -57,20 +66,29 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
   app.get(
     '/api/alerts/parameters',
     { preHandler: [requirePermission('alerts:read')] },
-    async () => {
+    async (request) => {
       const [params] = await db
         .select()
         .from(alertParameters)
         .where(eq(alertParameters.key, 'DEFAULT'));
+      const canSeeSecrets = hasPermission(request.user.role, 'alerts:configure');
+      const base = params ?? {
+        key: 'DEFAULT',
+        ...DEFAULT_CONDITION_THRESHOLDS,
+        emailEnabled: false,
+        whatsappEnabled: false,
+        emailConfigJson: {},
+        whatsappConfigJson: {},
+      };
       return {
-        parameters: params ?? {
-          key: 'DEFAULT',
-          ...DEFAULT_CONDITION_THRESHOLDS,
-          emailEnabled: false,
-          whatsappEnabled: false,
-          emailConfigJson: {},
-          whatsappConfigJson: {},
-        },
+        parameters: canSeeSecrets
+          ? base
+          : {
+              ...base,
+              emailConfigJson: {},
+              whatsappConfigJson: {},
+              costConfigJson: {},
+            },
       };
     }
   );
@@ -98,6 +116,11 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
       if (parsed.data.yellowMinPercent >= parsed.data.greenMinPercent) {
         return reply.code(400).send({
           error: 'O limite mínimo Amarelo deve ser estritamente menor que o limite mínimo Verde.',
+        });
+      }
+      if (parsed.data.escalationAlertDays <= parsed.data.noReportAlertDays) {
+        return reply.code(400).send({
+          error: 'O prazo de escalonamento crítico deve ser maior que o prazo de alerta sem relatório.',
         });
       }
 
@@ -158,9 +181,17 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
 
       const eqList = await db.select().from(equipments).where(eq(equipments.active, true));
       const openAlerts = await db.select().from(alerts).where(eq(alerts.status, 'ABERTO'));
+      const openAlertKeys = new Set(
+        openAlerts
+          .filter((a) => Boolean(a.equipmentId))
+          .map((a) => `${a.equipmentId}:${a.alertType}`)
+      );
 
       const hasOpenAlert = (equipmentId: string, alertType: string) =>
-        openAlerts.some((a) => a.equipmentId === equipmentId && a.alertType === alertType);
+        openAlertKeys.has(`${equipmentId}:${alertType}`);
+      const markOpenAlert = (equipmentId: string, alertType: string) => {
+        openAlertKeys.add(`${equipmentId}:${alertType}`);
+      };
 
       const now = Date.now();
       let createdCount = 0;
@@ -181,6 +212,7 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
             status: 'ABERTO',
           });
           createdCount++;
+          markOpenAlert(eqRow.id, 'ESCALONAMENTO_90D');
         } else if (daysSince >= noReportDays && !hasOpenAlert(eqRow.id, 'SEM_RELATORIO_60D')) {
           await db.insert(alerts).values({
             clientId: eqRow.clientId,
@@ -193,6 +225,7 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
             status: 'ABERTO',
           });
           createdCount++;
+          markOpenAlert(eqRow.id, 'SEM_RELATORIO_60D');
         } else if (
           daysSince > eqRow.inspectionIntervalDays &&
           !hasOpenAlert(eqRow.id, 'INSPECAO_VENCIDA')
@@ -208,30 +241,39 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
             status: 'ABERTO',
           });
           createdCount++;
+          markOpenAlert(eqRow.id, 'INSPECAO_VENCIDA');
         }
       }
 
       const openWos = await db.select().from(workOrders);
+      const openWoTitles = new Set(
+        openAlerts
+          .filter((a) => a.alertType === 'ATRASO_ATIVIDADE')
+          .map((a) => a.title)
+      );
       for (const wo of openWos) {
+        const alertTitle = `Ordem de serviço em atraso (${wo.orderNumber})`;
         if (
           wo.status !== 'CONCLUIDA' &&
           wo.status !== 'CANCELADA' &&
           wo.scheduledDate &&
           wo.scheduledDate.getTime() < now &&
-          wo.equipmentId &&
-          !hasOpenAlert(wo.equipmentId, 'ATRASO_ATIVIDADE')
+          !openWoTitles.has(alertTitle) &&
+          (!wo.equipmentId || !hasOpenAlert(wo.equipmentId, 'ATRASO_ATIVIDADE'))
         ) {
           await db.insert(alerts).values({
             clientId: wo.clientId,
             unitId: wo.unitId,
-            equipmentId: wo.equipmentId,
+            equipmentId: wo.equipmentId ?? null,
             alertType: 'ATRASO_ATIVIDADE',
             severity: 'AMARELO',
-            title: `Ordem de serviço em atraso (${wo.orderNumber})`,
+            title: alertTitle,
             message: `A OS ${wo.orderNumber} estava programada para ${wo.scheduledDate.toISOString().slice(0, 10)}.`,
             status: 'ABERTO',
           });
           createdCount++;
+          openWoTitles.add(alertTitle);
+          if (wo.equipmentId) markOpenAlert(wo.equipmentId, 'ATRASO_ATIVIDADE');
         }
       }
 
@@ -244,6 +286,7 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
     { preHandler: [requirePermission('alerts:resolve')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de alerta inválido.' });
       const parsed = z
         .object({ status: z.enum(['ABERTO', 'RECONHECIDO', 'RESOLVIDO']) })
         .safeParse(request.body);
@@ -252,6 +295,11 @@ export async function registerAlertRoutes(app: FastifyInstance, db: AppDatabase)
       }
       const [existing] = await db.select().from(alerts).where(eq(alerts.id, id));
       if (!existing) return reply.code(404).send({ error: 'Alerta não encontrado.' });
+
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado a este alerta.' });
+      }
 
       const [updated] = await db
         .update(alerts)

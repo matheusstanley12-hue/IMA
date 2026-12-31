@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>IMA Campo</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <!-- LOGIN SCREEN -->
+  <section id="login-screen" class="screen login-bg">
+    <div class="login-card">
+      <div class="login-brand-bar">
+        <img src="logo-proflux.png" alt="Proflux" class="login-logo-proflux" />
+        <span class="brand-sep"></span>
+        <img src="logo-ima.png" alt="IMA" class="login-logo-ima" />
+      </div>
+      <div class="login-badge">APLICATIVO DE CAMPO • ONLINE &amp; OFFLINE</div>
+      <h1 class="login-title">IMA Campo</h1>
+      <p class="login-sub">Preencha checklists, registre fotos e atualize automaticamente todo o sistema Proflux / IMA.</p>
+
+      <div id="login-error" class="alert alert-danger hidden"></div>
+
+      <label class="field-label" for="login-email">E-mail</label>
+      <input id="login-email" class="input" type="email" inputmode="email" autocomplete="username" placeholder="seu.email@empresa.com.br" />
+
+      <label class="field-label" for="login-password">Senha</label>
+      <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="••••••••" />
+
+      <button id="btn-login" class="btn btn-orange btn-lg btn-block" type="button">
+        Entrar no Aplicativo
+      </button>
+
+      <button id="btn-toggle-server" class="btn-link" type="button">
+        ⚙ Configurar Servidor API
+      </button>
+
+      <div id="login-server-box" class="server-box hidden">
+        <label class="field-label" for="login-server-url">Endereço da API</label>
+        <input id="login-server-url" class="input input-sm" type="url" placeholder="https://seu-projeto.vercel.app" />
+        <div class="chip-row">
+          <button type="button" class="chip" data-preset="http://192.168.18.8:4000">Local Wi-Fi (PC)</button>
+          <button type="button" class="chip" data-preset="https://">Nuvem (Vercel)</button>
+        </div>
+        <button id="btn-test-login-server" class="btn btn-outline btn-sm btn-block" type="button">
+          Testar Conexão
+        </button>
+        <div id="login-server-status" class="hint-text"></div>
+      </div>
+
+      <div class="login-foot">Proflux Tecnologia • Versão <span id="login-version">1.0.0</span></div>
+    </div>
+  </section>
+
+  <!-- MAIN APP -->
+  <section id="app-screen" class="screen hidden">
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <img src="logo-ima.png" alt="IMA" class="topbar-logo" />
+        <div class="topbar-meta">
+          <div class="topbar-title">IMA Campo</div>
+          <div id="topbar-user" class="topbar-sub">Operador</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="conn-pill" class="pill pill-online">● ONLINE</span>
+        <button id="btn-top-sync" class="icon-btn" type="button" title="Sincronizar">
+          ⟳
+          <span id="top-pending-badge" class="badge-dot hidden">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- FEEDBACK BANNER -->
+    <div id="global-banner" class="banner hidden"></div>
+
+    <!-- SCROLLABLE CONTENT -->
+    <main class="content">
+      <!-- TAB 1: CHECKLIST -->
+      <div id="tab-checklist" class="tab-panel">
+        <div class="sync-info-strip">
+          <span>🔄 Alimenta automaticamente: <strong>Dashboard, Ativos, Desgaste, Alertas, Comercial, PDF e Portal</strong></span>
+        </div>
+
+        <!-- CARD 1: ASSET IDENTIFICATION -->
+        <div class="card">
+          <div class="card-head">
+            <span class="step-num">1</span>
+            <span>Identificação do Ativo</span>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="tag-search">Busca rápida por TAG</label>
+            <input id="tag-search" class="input" type="search" placeholder="Digite a TAG (ex: 24-4111)..." autocomplete="off" />
+            <div id="tag-search-results" class="search-results hidden"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="sel-client">Cliente *</label>
+              <select id="sel-client" class="select"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="sel-unit">Unidade *</label>
+              <select id="sel-unit" class="select"></select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="sel-area">Área *</label>
+              <select id="sel-area" class="select"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="sel-tag">TAG *</label>
+              <select id="sel-tag" class="select"></select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="sel-equipment">Equipamento / Raspador *</label>
+            <select id="sel-equipment" class="select"></select>
+            <div id="selected-eq-info" class="eq-chip hidden"></div>
+          </div>
+
+          <div class="field-group">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+              <label class="field-label" for="sel-wo" style="margin:0;">Ordem de Serviço * (obrigatória p/ histórico)</label>
+              <button id="btn-toggle-new-wo" class="chip" type="button">+ Abrir Nova OS</button>
+            </div>
+            <select id="sel-wo" class="select"></select>
+            <div id="new-wo-box" class="hidden" style="margin-top:8px;padding:10px;border-radius:10px;border:1px solid rgba(249,99,2,0.5);background:rgba(249,99,2,0.08);">
+              <div style="font-size:11px;font-weight:800;color:#FDBA74;margin-bottom:6px;">Nova OS será aberta e salva no histórico automaticamente</div>
+              <input id="inp-new-wo-desc" class="input input-sm" type="text" placeholder="Descreva o serviço / motivo da OS *" />
+              <select id="sel-new-wo-prio" class="select" style="margin-top:6px;">
+                <option value="MEDIA">Prioridade Média</option>
+                <option value="ALTA">Prioridade Alta</option>
+                <option value="CRITICA">Prioridade Crítica</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- SERVICE META (MATCHING IMA DAILY SERVICE REPORT) -->
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="inp-consultant">Consultor</label>
+              <input id="inp-consultant" class="input input-sm" type="text" placeholder="Ex: Marcelo Teixeira" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inp-team">Equipe Executante</label>
+              <input id="inp-team" class="input input-sm" type="text" placeholder="Ex: João, Matheus" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="inp-om-ref">Nº da OM (cliente)</label>
+              <input id="inp-om-ref" class="input input-sm" type="text" placeholder="Ex: 1042" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="sel-om-type">Tipo de OM</label>
+              <select id="sel-om-type" class="select" style="min-height:38px;padding:7px 10px;font-size:13px;">
+                <option value="Programada">Programada</option>
+                <option value="Corretiva">Corretiva</option>
+                <option value="Emergencial">Emergencial</option>
+                <option value="Preditiva">Preditiva</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- CARD 2: ACTIVITY & CHECKLIST -->
+        <div class="card">
+          <div class="card-head">
+            <span class="step-num">2</span>
+            <span>Atividade &amp; Checklist</span>
+          </div>
+
+          <label class="field-label">Tipo de Atividade *</label>
+          <div id="activity-type-grid" class="type-grid"></div>
+
+          <!-- OPERATIONAL STATUS FOR BRAZIL MAP -->
+          <div class="op-status-box">
+            <label class="field-label" style="margin-bottom:6px;">Situação do Equipamento (Mapa de Operação) *</label>
+            <div class="op-status-grid">
+              <button type="button" class="op-btn op-ok active" data-op-status="OPERANDO_OK">● Operando OK</button>
+              <button type="button" class="op-btn op-rest" data-op-status="COM_RESTRICAO">● Restrição</button>
+              <button type="button" class="op-btn op-stop" data-op-status="PARALISADO">● Paralisado</button>
+            </div>
+            <div id="op-reason-wrap" class="hidden" style="margin-top:8px;">
+              <label class="field-label" for="inp-status-reason">Motivo da Paralisação / Restrição *</label>
+              <input id="inp-status-reason" class="input input-sm" type="text" placeholder="Descreva o motivo..." />
+              <div class="chip-row" style="margin-bottom:0;">
+                <button type="button" class="chip" data-reason="Desgaste severo">Desgaste severo</button>
+                <button type="button" class="chip" data-reason="Lâmina quebrada">Lâmina quebrada</button>
+                <button type="button" class="chip" data-reason="Desalinhamento">Desalinhamento</button>
+                <button type="button" class="chip" data-reason="Falta de peça">Falta de peça</button>
+                <button type="button" class="chip" data-reason="Emenda danificada">Emenda danificada</button>
+                <button type="button" class="chip" data-reason="Manutenção programada">Manutenção prog.</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- CONDITION % -->
+          <div class="condition-box">
+            <div class="condition-head">
+              <label class="field-label" style="margin:0;">Condição Remanescente da Lâmina</label>
+              <span id="condition-badge" class="cond-pill cond-green">80% • OPERACIONAL</span>
+            </div>
+            <input id="range-condition" class="range" type="range" min="0" max="100" step="1" value="80" />
+            <div class="quick-pct-row">
+              <button type="button" class="pct-btn" data-pct="100">100%</button>
+              <button type="button" class="pct-btn active" data-pct="80">80%</button>
+              <button type="button" class="pct-btn" data-pct="60">60%</button>
+              <button type="button" class="pct-btn" data-pct="40">40%</button>
+              <button type="button" class="pct-btn" data-pct="20">20%</button>
+              <button type="button" class="pct-btn" data-pct="0">0%</button>
+              <button type="button" class="pct-btn" data-pct="na">N/A</button>
+            </div>
+          </div>
+
+          <!-- QUICK MEASUREMENTS -->
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="inp-material-desc">Material de Desgaste</label>
+              <input id="inp-material-desc" class="input input-sm" type="text" placeholder="Ex: Guias de Vedação" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inp-part-qty">Qtd. de Peças</label>
+              <input id="inp-part-qty" class="input input-sm" type="number" min="1" step="1" value="1" inputmode="numeric" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="inp-next-swap">Próxima Troca Prevista (dias)</label>
+            <input id="inp-next-swap" class="input input-sm" type="number" min="1" step="1" inputmode="numeric" placeholder="Ex: 90" />
+            <div class="chip-row" style="margin-bottom:0;">
+              <button type="button" class="chip" data-next-days="30">30d</button>
+              <button type="button" class="chip" data-next-days="60">60d</button>
+              <button type="button" class="chip" data-next-days="90">90d</button>
+              <button type="button" class="chip" data-next-days="120">120d</button>
+              <button type="button" class="chip" data-next-days="180">180d</button>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="inp-thickness">Espessura medida (mm)</label>
+              <input id="inp-thickness" class="input" type="number" step="0.1" min="0" inputmode="decimal" placeholder="Ex: 14.5" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inp-hours">Horas de operação (h)</label>
+              <input id="inp-hours" class="input" type="number" step="1" min="0" inputmode="numeric" placeholder="Ex: 1420" />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="sel-belt-cond">Condição da Correia</label>
+              <select id="sel-belt-cond" class="select">
+                <option value="">Não informar</option>
+                <option value="NORMAL">Normal / Boa</option>
+                <option value="ATENCAO">Em Atenção</option>
+                <option value="CRITICO">Crítica / Danificada</option>
+                <option value="PARADO">Correia Parada</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inp-belt-notes">Danos na correia</label>
+              <input id="inp-belt-notes" class="input" type="text" placeholder="Ex: emenda aberta..." />
+            </div>
+          </div>
+
+          <!-- REPLACEMENT FIELDS (CONDITIONAL) -->
+          <div id="replacement-box" class="sub-box hidden">
+            <div class="sub-box-title">🔁 Dados da Troca / Novo Ciclo de Lâmina</div>
+            <div class="grid-2">
+              <div class="field-group">
+                <label class="field-label" for="rep-model">Novo Modelo *</label>
+                <input id="rep-model" class="input" type="text" placeholder="Ex: PC10" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="rep-material">Material</label>
+                <input id="rep-material" class="input" type="text" placeholder="Ex: Poliuretano / Carbeto" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field-group">
+                <label class="field-label" for="rep-manufacturer">Fabricante</label>
+                <input id="rep-manufacturer" class="input" type="text" placeholder="Ex: IMA / Proflux" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="rep-qty">Quantidade *</label>
+                <input id="rep-qty" class="input" type="number" min="1" step="1" value="1" inputmode="numeric" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field-group">
+                <label class="field-label" for="rep-reason">Motivo / Modo de Falha</label>
+                <select id="rep-reason" class="select">
+                  <option value="Desgaste normal (Preventiva)">Desgaste normal (Preventiva)</option>
+                  <option value="Troca programada">Troca programada</option>
+                  <option value="Desgaste prematuro">Desgaste prematuro</option>
+                  <option value="Trinca / Fratura">Trinca / Fratura</option>
+                  <option value="Impacto / Corpo estranho">Impacto / Corpo estranho</option>
+                  <option value="Corrosão / Abrasão severa">Corrosão / Abrasão severa</option>
+                  <option value="Falha de fixação / Tensionamento">Falha de fixação / Tensionamento</option>
+                  <option value="Outro">Outro</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="rep-hours">Horas lâmina anterior</label>
+                <input id="rep-hours" class="input" type="number" min="0" step="1" inputmode="numeric" placeholder="Ex: 2400" />
+              </div>
+            </div>
+          </div>
+
+          <!-- DYNAMIC VERSIONED FORM -->
+          <div id="dynamic-form-box" class="dynamic-box hidden">
+            <div id="dynamic-form-title" class="sub-box-title">Checklist Padronizado</div>
+            <div id="dynamic-form-fields"></div>
+          </div>
+        </div>
+
+        <!-- CARD 3: PHOTOS, GPS, NOTES, SIGNATURE -->
+        <div class="card">
+          <div class="card-head">
+            <span class="step-num">3</span>
+            <span>Fotos, GPS e Assinatura</span>
+          </div>
+
+          <label class="field-label">Registro Fotográfico por Etapa (<span id="photo-count">0</span>)</label>
+          <div class="stage-tabs">
+            <button type="button" class="stage-btn active" data-stage="BEFORE">Antes (<span id="cnt-before">0</span>)</button>
+            <button type="button" class="stage-btn" data-stage="AFTER">Depois (<span id="cnt-after">0</span>)</button>
+            <button type="button" class="stage-btn" data-stage="SAFETY_DOC">SMS / Docs (<span id="cnt-sms">0</span>)</button>
+          </div>
+          <div class="grid-2 photo-actions">
+            <button id="btn-camera" class="btn btn-navy btn-lg" type="button">📷 Tirar Foto</button>
+            <button id="btn-gallery" class="btn btn-outline btn-lg" type="button">🖼 Galeria</button>
+          </div>
+          <div id="photo-list" class="photo-grid"></div>
+
+          <div class="field-group" style="margin-top:12px;">
+            <label class="field-label" for="inp-area-resp">Responsável da Área (Cliente)</label>
+            <input id="inp-area-resp" class="input input-sm" type="text" placeholder="Nome de quem acompanhou na área..." />
+          </div>
+
+          <div class="field-group" style="margin-top:12px;">
+            <label class="field-label">Localização GPS (opcional)</label>
+            <div class="gps-row">
+              <button id="btn-gps" class="btn btn-outline btn-sm" type="button">📍 Capturar GPS</button>
+              <span id="gps-label" class="hint-text">Não capturado</span>
+              <button id="btn-gps-clear" class="chip-del hidden" type="button">×</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="txt-notes">Observações Técnicas</label>
+            <textarea id="txt-notes" class="textarea" rows="3" placeholder="Descreva condições encontradas, desgaste irregular, ruído, alinhamento..."></textarea>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="txt-recs">Recomendações</label>
+            <textarea id="txt-recs" class="textarea" rows="2" placeholder="Ex: Programar substituição em 15 dias, ajustar tensionamento..."></textarea>
+          </div>
+
+          <div class="field-group">
+            <div class="sig-head">
+              <label class="field-label" style="margin:0;">Assinatura do Executante</label>
+              <button id="btn-sig-clear" class="chip" type="button">Limpar</button>
+            </div>
+            <div class="sig-wrap">
+              <canvas id="sig-canvas" class="sig-canvas"></canvas>
+              <span id="sig-placeholder" class="sig-placeholder">Assine com o dedo aqui</span>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <div class="sig-head">
+              <label class="field-label" style="margin:0;">Assinatura do Responsável da Área (opcional)</label>
+              <button id="btn-client-sig-clear" class="chip" type="button">Limpar</button>
+            </div>
+            <div class="sig-wrap">
+              <canvas id="client-sig-canvas" class="sig-canvas"></canvas>
+              <span id="client-sig-placeholder" class="sig-placeholder">Assinatura do cliente (opcional)</span>
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-save-checklist" class="btn btn-orange btn-xl btn-block" type="button">
+          ✓ SALVAR E ALIMENTAR SISTEMA
+        </button>
+        <div class="save-note">Salva imediatamente no aparelho. Se estiver online, envia automaticamente!</div>
+      </div>
+
+      <!-- TAB 2: QUEUE / SYNC -->
+      <div id="tab-queue" class="tab-panel hidden">
+        <div class="kpi-row">
+          <div class="kpi-card kpi-amber">
+            <div id="q-pending-count" class="kpi-val">0</div>
+            <div class="kpi-lbl">Pendentes</div>
+          </div>
+          <div class="kpi-card kpi-green">
+            <div id="q-synced-count" class="kpi-val">0</div>
+            <div class="kpi-lbl">Enviados</div>
+          </div>
+          <div class="kpi-card kpi-red">
+            <div id="q-error-count" class="kpi-val">0</div>
+            <div class="kpi-lbl">Erros</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="action-row">
+            <button id="btn-sync-now" class="btn btn-navy" type="button" style="flex:1;">⟳ Sincronizar Agora</button>
+            <button id="btn-retry-errors" class="btn btn-outline" type="button">Reenviar Erros</button>
+          </div>
+          <button id="btn-clear-synced" class="btn btn-outline btn-sm btn-block" type="button" style="margin-top:8px;">
+            Limpar Itens Já Enviados
+          </button>
+          <div id="last-sync-info" class="hint-text" style="margin-top:8px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span>Checklists Registrados</span>
+          </div>
+          <div id="queue-activities-list" class="queue-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span>Ordens de Serviço Abertas em Campo</span>
+          </div>
+          <div id="queue-wos-list" class="queue-list"></div>
+        </div>
+      </div>
+
+      <!-- TAB 3: WORK ORDER & OFFLINE ASSETS -->
+      <div id="tab-assets" class="tab-panel hidden">
+        <!-- OFFLINE BASE CARD -->
+        <div class="card">
+          <div class="card-head">
+            <span>Base Offline do Sistema</span>
+          </div>
+          <div id="bundle-stats" class="bundle-stats">Nenhum dado baixado ainda.</div>
+          <button id="btn-refresh-bundle" class="btn btn-navy btn-block" type="button">
+            ↓ Atualizar Cadastros &amp; Checklists
+          </button>
+        </div>
+
+        <!-- OPEN NEW WORK ORDER -->
+        <div class="card">
+          <div class="card-head">
+            <span>Abrir Nova Ordem de Serviço</span>
+          </div>
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="wo-client">Cliente *</label>
+              <select id="wo-client" class="select"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="wo-unit">Unidade *</label>
+              <select id="wo-unit" class="select"></select>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="wo-area">Área *</label>
+              <select id="wo-area" class="select"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="wo-tag">TAG *</label>
+              <select id="wo-tag" class="select"></select>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="wo-equipment">Equipamento (opcional)</label>
+            <select id="wo-equipment" class="select"></select>
+          </div>
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="wo-priority">Prioridade</label>
+              <select id="wo-priority" class="select">
+                <option value="BAIXA">Baixa</option>
+                <option value="MEDIA" selected>Média</option>
+                <option value="ALTA">Alta</option>
+                <option value="CRITICA">Crítica</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="wo-type">Atividade</label>
+              <select id="wo-type" class="select">
+                <option value="INSPECAO">Inspeção</option>
+                <option value="SUBSTITUICAO_LAMINA">Substituição de Lâmina</option>
+                <option value="TROCA_COMPONENTE">Troca de Componente</option>
+                <option value="INSTALACAO_RASPADOR">Instalação de Raspador</option>
+                <option value="REGISTRO_OCORRENCIA">Ocorrência</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="wo-desc">Descrição da Demanda *</label>
+            <textarea id="wo-desc" class="textarea" rows="3" placeholder="Ex: Lâmina apresentando desgaste acentuado no lado direito..."></textarea>
+          </div>
+          <button id="btn-create-wo" class="btn btn-orange btn-block" type="button">
+            + Abrir Ordem de Serviço
+          </button>
+        </div>
+
+        <!-- OFFLINE ASSET LOOKUP -->
+        <div class="card">
+          <div class="card-head">
+            <span>Consulta Rápida de Ativos (Offline)</span>
+          </div>
+          <input id="asset-lookup-input" class="input" type="search" placeholder="Buscar TAG, correia ou modelo..." />
+          <div id="asset-lookup-list" class="asset-list"></div>
+        </div>
+
+        <!-- SERVER & ACCOUNT -->
+        <div class="card">
+          <div class="card-head">
+            <span>Servidor e Conta</span>
+          </div>
+          <label class="field-label" for="cfg-server-url">Endereço da API</label>
+          <input id="cfg-server-url" class="input input-sm" type="url" />
+          <div class="chip-row">
+            <button type="button" class="chip" data-cfg-preset="http://192.168.18.8:4000">Local Wi-Fi</button>
+            <button type="button" class="chip" data-cfg-preset="https://">Nuvem (Vercel)</button>
+          </div>
+          <div class="action-row" style="margin-top:8px;">
+            <button id="btn-save-server" class="btn btn-navy btn-sm" type="button" style="flex:1;">Salvar Servidor</button>
+            <button id="btn-test-server" class="btn btn-outline btn-sm" type="button">Testar</button>
+          </div>
+          <div id="cfg-server-status" class="hint-text" style="margin-top:6px;"></div>
+          <button id="btn-logout" class="btn btn-danger-outline btn-block" type="button" style="margin-top:14px;">
+            Sair da Conta
+          </button>
+          <div class="hint-text" style="text-align:center;margin-top:8px;">IMA Campo v1.0.0 • Proflux Tecnologia</div>
+        </div>
+      </div>
+    </main>
+
+    <!-- BOTTOM NAV -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="checklist" type="button">
+        <span class="nav-ico">☑</span>
+        <span>Checklist</span>
+      </button>
+      <button class="nav-btn" data-tab="queue" type="button">
+        <span class="nav-ico">⇅</span>
+        <span>Fila <em id="nav-pending-pill" class="nav-pill hidden">0</em></span>
+      </button>
+      <button class="nav-btn" data-tab="assets" type="button">
+        <span class="nav-ico">⚙</span>
+        <span>OS &amp; Base</span>
+      </button>
+    </nav>
+  </section>
+
+  <!-- OVERLAY SPINNER -->
+  <div id="loading-overlay" class="overlay hidden">
+    <div class="spinner-box">
+      <div class="spinner"></div>
+      <div id="loading-text">Processando...</div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

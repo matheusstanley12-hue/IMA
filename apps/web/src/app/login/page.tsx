@@ -67,7 +67,7 @@ const FEATURES = [
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState('matheus.stanley12@gmail.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Calendar, History, List, X } from 'lucide-react';
+import Link from 'next/link';
+import { Calendar, CheckCircle2, History, List, Play, X } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { apiFetch } from '@/lib/api';
 
@@ -43,6 +44,11 @@ export default function OrdensPage() {
   const [filterStatus, setFilterStatus] = useState('');
   const [viewMode, setViewMode] = useState<'LISTA' | 'CALENDARIO'>('LISTA');
   const [historyModal, setHistoryModal] = useState<{ wo: WorkOrder; history: WorkOrderHistoryEntry[] } | null>(null);
+  const [completeModal, setCompleteModal] = useState<{
+    wo: WorkOrder;
+    conclusionReport: string;
+    actualMinutes: string;
+  } | null>(null);
 
   const [form, setForm] = useState({
     clientId: '',
@@ -133,21 +139,52 @@ export default function OrdensPage() {
   };
 
   const updateStatus = async (id: string, status: string) => {
+    if (status === 'CONCLUIDA') {
+      const target = orders.find((o) => o.id === id);
+      if (target) {
+        setCompleteModal({
+          wo: target,
+          conclusionReport: target.conclusionReport ?? '',
+          actualMinutes: target.actualMinutes ? String(target.actualMinutes) : target.estimatedMinutes ? String(target.estimatedMinutes) : '',
+        });
+        return;
+      }
+    }
     setError(null);
     try {
-      let conclusionReport: string | undefined;
-      if (status === 'CONCLUIDA') {
-        const promptVal = window.prompt('Relatório breve de conclusão da OS (opcional):');
-        if (promptVal !== null && promptVal.trim()) conclusionReport = promptVal.trim();
-      }
       await apiFetch(`/api/work-orders/${id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status, conclusionReport }),
+        body: JSON.stringify({ status }),
       });
       setMessage(`Status da OS atualizado para ${status}.`);
       await loadOrders();
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Erro ao atualizar status da OS.');
+    }
+  };
+
+  const confirmCompleteOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completeModal) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const mins = Number(completeModal.actualMinutes);
+      await apiFetch(`/api/work-orders/${completeModal.wo.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: 'CONCLUIDA',
+          conclusionReport: completeModal.conclusionReport.trim() || undefined,
+          actualMinutes: Number.isFinite(mins) && mins >= 1 ? Math.round(mins) : undefined,
+        }),
+      });
+      setMessage(`OS ${completeModal.wo.orderNumber} concluída com sucesso.`);
+      setCompleteModal(null);
+      await loadOrders();
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Erro ao concluir ordem de serviço.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -264,35 +301,48 @@ export default function OrdensPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <input
-            placeholder="Nº OS do Cliente (ref.)"
-            value={form.clientWorkOrderRef}
-            onChange={(e) => setForm({ ...form, clientWorkOrderRef: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <select
-            value={form.priority}
-            onChange={(e) => setForm({ ...form, priority: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          >
-            <option value="BAIXA">Prioridade Baixa</option>
-            <option value="MEDIA">Prioridade Média</option>
-            <option value="ALTA">Prioridade Alta</option>
-            <option value="CRITICA">Prioridade Crítica</option>
-          </select>
-          <input
-            type="datetime-local"
-            value={form.scheduledDate}
-            onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <input
-            type="number"
-            placeholder="Tempo Previsto (min)"
-            value={form.estimatedMinutes}
-            onChange={(e) => setForm({ ...form, estimatedMinutes: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nº OS do Cliente (ref.)</label>
+            <input
+              placeholder="Ex: OM-444010"
+              value={form.clientWorkOrderRef}
+              onChange={(e) => setForm({ ...form, clientWorkOrderRef: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Prioridade</label>
+            <select
+              value={form.priority}
+              onChange={(e) => setForm({ ...form, priority: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            >
+              <option value="BAIXA">Prioridade Baixa</option>
+              <option value="MEDIA">Prioridade Média</option>
+              <option value="ALTA">Prioridade Alta</option>
+              <option value="CRITICA">Prioridade Crítica</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Data / Hora Programada</label>
+            <input
+              type="datetime-local"
+              value={form.scheduledDate}
+              onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tempo Previsto (min)</label>
+            <input
+              type="number"
+              min={5}
+              placeholder="Ex: 60"
+              value={form.estimatedMinutes}
+              onChange={(e) => setForm({ ...form, estimatedMinutes: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -460,6 +510,15 @@ export default function OrdensPage() {
                             Iniciar
                           </button>
                         )}
+                        {wo.status !== 'CONCLUIDA' && wo.status !== 'CANCELADA' && (
+                          <Link
+                            href={`/campo?workOrderId=${wo.id}`}
+                            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-[#F96302] hover:bg-orange-600 text-white font-semibold"
+                          >
+                            <Play className="w-3 h-3" />
+                            Executar
+                          </Link>
+                        )}
                         {wo.status !== 'CONCLUIDA' && (
                           <button
                             type="button"
@@ -497,6 +556,83 @@ export default function OrdensPage() {
       )}
 
       {/* Work Order History Modal */}
+      {completeModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={confirmCompleteOrder}
+            className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="px-5 py-3.5 bg-emerald-700 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4" />
+                <div>
+                  <h3 className="font-bold text-sm">Concluir OS {completeModal.wo.orderNumber}</h3>
+                  <p className="text-[11px] text-emerald-100 line-clamp-1">{completeModal.wo.description}</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setCompleteModal(null)} className="cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Serviço concluído sem desvios.',
+                  'Lâmina substituída e tensionamento ajustado.',
+                  'Inspeção realizada e equipamento liberado.',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCompleteModal({ ...completeModal, conclusionReport: preset })}
+                    className="px-2 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-[10.5px] font-semibold cursor-pointer"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Relatório de Conclusão</label>
+                <textarea
+                  rows={3}
+                  value={completeModal.conclusionReport}
+                  onChange={(e) => setCompleteModal({ ...completeModal, conclusionReport: e.target.value })}
+                  placeholder="Descreva o serviço executado, peças trocadas e condição final..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Tempo real executado (minutos)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={completeModal.actualMinutes}
+                  onChange={(e) => setCompleteModal({ ...completeModal, actualMinutes: e.target.value })}
+                  placeholder="Ex: 45"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCompleteModal(null)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {saving ? 'Concluindo...' : 'Confirmar Conclusão'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
       {historyModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200">

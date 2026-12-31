@@ -410,6 +410,9 @@ CREATE INDEX IF NOT EXISTS opps_status_idx ON commercial_opportunities(status);
 
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS technical_specs_json JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE alert_parameters ADD COLUMN IF NOT EXISTS cost_config_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE field_activities ADD COLUMN IF NOT EXISTS equipment_status_observed TEXT;
+ALTER TABLE field_activities ADD COLUMN IF NOT EXISTS status_reason TEXT;
+ALTER TABLE activity_media ADD COLUMN IF NOT EXISTS photo_stage TEXT NOT NULL DEFAULT 'GENERAL';
 `;
 
 export async function runMigrations(ctx: DatabaseContext): Promise<void> {

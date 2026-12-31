@@ -240,7 +240,7 @@ export default function CadastrosPage() {
     newMaterial: 'Poliuretano',
     newQuantity: '6',
     remainingConditionPercent: '0',
-    operatingHoursAchieved: '1200',
+    operatingHoursAchieved: '',
     failureMode: 'Programada',
     technicalNotes: '',
   });
@@ -249,9 +249,9 @@ export default function CadastrosPage() {
   const [inspModalOpen, setInspModalOpen] = useState(false);
   const [inspForm, setInspForm] = useState({
     equipmentId: '',
-    thicknessMm: '76',
-    operatingHours: '1200',
-    remainingPercent: '76',
+    thicknessMm: '',
+    operatingHours: '',
+    remainingPercent: '',
     technicalNotes: '',
     recommendations: '',
   });
@@ -314,6 +314,22 @@ export default function CadastrosPage() {
   // Edit Client Modal
   const [editClient, setEditClient] = useState<TreeClient | null>(null);
   const [editClientForm, setEditClientForm] = useState({ legalName: '', tradeName: '', segment: '' });
+
+  // Close any open modal/drawer with Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (createDrawerOpen) setCreateDrawerOpen(false);
+      else if (swapModalOpen) setSwapModalOpen(false);
+      else if (inspModalOpen) setInspModalOpen(false);
+      else if (addImaModalOpen) setAddImaModalOpen(false);
+      else if (editTag) setEditTag(null);
+      else if (editEq) setEditEq(null);
+      else if (editClient) setEditClient(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createDrawerOpen, swapModalOpen, inspModalOpen, addImaModalOpen, editTag, editEq, editClient]);
 
   // Creation Forms
   const [clientForm, setClientForm] = useState({ legalName: '', tradeName: '', cnpj: '', segment: '' });
@@ -542,46 +558,63 @@ export default function CadastrosPage() {
 
     const initialMm = activeCycle?.initialThicknessMm ?? 100;
     const limitMm = 40;
-    const currentMm =
-      (lastInsp?.measurementsJson?.espessura_mm as number | undefined) ??
-      activeCycle?.currentThicknessMm ??
-      selectedEquipment.currentRemainingPercent ??
-      76;
+    const hasMeasurement =
+      typeof lastInsp?.measurementsJson?.espessura_mm === 'number' ||
+      (lastInsp != null && lastInsp.remainingConditionPercent != null) ||
+      (selectedEquipment.lastInspectionAt != null && selectedEquipment.currentRemainingPercent != null);
+    const currentMm = hasMeasurement
+      ? ((lastInsp?.measurementsJson?.espessura_mm as number | undefined) ??
+        lastInsp?.remainingConditionPercent ??
+        selectedEquipment.currentRemainingPercent ??
+        activeCycle?.currentThicknessMm ??
+        null)
+      : null;
 
-    const wearPercent = Math.max(
-      0,
-      Math.min(100, Math.round(((initialMm - currentMm) / Math.max(1, initialMm)) * 100))
-    );
+    const wearPercent =
+      currentMm !== null
+        ? Math.max(0, Math.min(100, Math.round(((initialMm - currentMm) / Math.max(1, initialMm)) * 100)))
+        : null;
 
     const currentHours =
       lastInsp?.operatingHoursAtEvent ??
       activeCycle?.recordedOperatingHours ??
-      1200;
+      null;
 
-    const wearMm = Math.max(1, initialMm - currentMm);
-    const wearRateMmPerHour = currentHours > 0 ? wearMm / currentHours : 0.02;
-    const usableRemainingMm = Math.max(0, currentMm - limitMm);
+    const wearMm = currentMm !== null ? initialMm - currentMm : 0;
+    const hasProjection =
+      currentMm !== null && currentHours !== null && currentHours > 0 && wearMm > 0;
+    const wearRateMmPerHour = hasProjection ? wearMm / currentHours : null;
+    const usableRemainingMm = currentMm !== null ? Math.max(0, currentMm - limitMm) : null;
     const remainingHours =
-      wearRateMmPerHour > 0 ? Math.round(usableRemainingMm / wearRateMmPerHour) : 1800;
-    const projectedTotalHours = currentHours + remainingHours;
+      hasProjection && wearRateMmPerHour !== null && usableRemainingMm !== null
+        ? Math.round(usableRemainingMm / wearRateMmPerHour)
+        : null;
+    const projectedTotalHours =
+      currentHours !== null && remainingHours !== null ? currentHours + remainingHours : null;
     const remainingLifePercent =
-      projectedTotalHours > 0
+      projectedTotalHours !== null && projectedTotalHours > 0 && remainingHours !== null
         ? Math.round((remainingHours / projectedTotalHours) * 100)
-        : selectedEquipment.currentRemainingPercent ?? 60;
+        : selectedEquipment.lastInspectionAt != null
+          ? (selectedEquipment.currentRemainingPercent ?? null)
+          : null;
 
     const dailyHours = tagDetails.tag.dailyOperatingHours || 20;
-    const daysToSwap = Math.max(1, Math.round(remainingHours / dailyHours));
+    const daysToSwap =
+      remainingHours !== null ? Math.max(0, Math.round(remainingHours / dailyHours)) : null;
 
     const refDate = lastInsp
       ? new Date(lastInsp.startedAt)
       : selectedEquipment.lastInspectionAt
         ? new Date(selectedEquipment.lastInspectionAt)
-        : new Date();
+        : null;
 
-    const nextInspectionDate = new Date(
-      refDate.getTime() + (selectedEquipment.inspectionIntervalDays ?? 14) * 86400_000
-    );
-    const projectedSwapDate = new Date(refDate.getTime() + daysToSwap * 86400_000);
+    const nextInspectionDate = refDate
+      ? new Date(refDate.getTime() + (selectedEquipment.inspectionIntervalDays ?? 14) * 86400_000)
+      : null;
+    const projectedSwapDate =
+      refDate && daysToSwap !== null
+        ? new Date(refDate.getTime() + daysToSwap * 86400_000)
+        : null;
 
     // Combine closed cycles + replacement activities for "Histórico de Substituições (últimas 10)"
     const swapRows = closedCycles.slice(0, 10).map((c, idx) => ({
@@ -655,7 +688,7 @@ export default function CadastrosPage() {
         newMaterial: target.bladeMaterial || 'Poliuretano',
         newQuantity: String(target.bladeQuantity || 1),
         remainingConditionPercent: '0',
-        operatingHoursAchieved: '1200',
+        operatingHoursAchieved: '',
         failureMode: 'Programada',
         technicalNotes: '',
       });
@@ -1923,13 +1956,15 @@ export default function CadastrosPage() {
                                   ? new Date(equipmentAnalytics.lastInsp.startedAt).toLocaleDateString('pt-BR')
                                   : selectedEquipment.lastInspectionAt
                                     ? new Date(selectedEquipment.lastInspectionAt).toLocaleDateString('pt-BR')
-                                    : new Date().toLocaleDateString('pt-BR')}
+                                    : 'Sem inspeção'}
                               </strong>
                             </div>
                             <div className="flex items-center justify-between gap-1">
                               <span className="text-slate-600 whitespace-nowrap">Desgaste:</span>
                               <strong className="text-slate-900 whitespace-nowrap">
-                                {equipmentAnalytics.currentMm} mm ({equipmentAnalytics.wearPercent}% vida útil)
+                                {equipmentAnalytics.currentMm !== null && equipmentAnalytics.wearPercent !== null
+                                  ? `${equipmentAnalytics.currentMm} mm (${equipmentAnalytics.wearPercent}% desgaste)`
+                                  : 'Sem medição'}
                               </strong>
                             </div>
                             <div className="flex items-center justify-between gap-1">
@@ -1943,7 +1978,9 @@ export default function CadastrosPage() {
                             <div className="flex items-center justify-between gap-1">
                               <span className="text-slate-600 whitespace-nowrap">Próxima inspeção:</span>
                               <strong className="text-slate-900 whitespace-nowrap">
-                                {equipmentAnalytics.nextInspectionDate.toLocaleDateString('pt-BR')}
+                                {equipmentAnalytics.nextInspectionDate
+                                  ? equipmentAnalytics.nextInspectionDate.toLocaleDateString('pt-BR')
+                                  : '—'}
                               </strong>
                             </div>
                           </div>
@@ -1975,7 +2012,9 @@ export default function CadastrosPage() {
                               <strong className="text-slate-900 whitespace-nowrap">
                                 {equipmentAnalytics.lastSwapCycle?.recordedOperatingHours
                                   ? `${equipmentAnalytics.lastSwapCycle.recordedOperatingHours.toLocaleString('pt-BR')} h`
-                                  : `${equipmentAnalytics.currentHours.toLocaleString('pt-BR')} h`}
+                                  : equipmentAnalytics.currentHours !== null
+                                    ? `${equipmentAnalytics.currentHours.toLocaleString('pt-BR')} h`
+                                    : 'Sem horímetro'}
                               </strong>
                             </div>
                             <div className="flex items-center justify-between gap-1">
@@ -1999,13 +2038,17 @@ export default function CadastrosPage() {
                             <div className="flex items-center justify-between gap-1">
                               <span className="text-slate-600 whitespace-nowrap">Taxa de desgaste:</span>
                               <strong className="text-slate-900 whitespace-nowrap">
-                                {equipmentAnalytics.wearRateMmPerHour.toFixed(3).replace('.', ',')} mm/h
+                                {equipmentAnalytics.wearRateMmPerHour !== null
+                                  ? `${equipmentAnalytics.wearRateMmPerHour.toFixed(3).replace('.', ',')} mm/h`
+                                  : '—'}
                               </strong>
                             </div>
                             <div className="flex items-center justify-between gap-1">
                               <span className="text-slate-600 whitespace-nowrap">Vida remanescente:</span>
                               <strong className="text-slate-900 whitespace-nowrap">
-                                {equipmentAnalytics.remainingHours.toLocaleString('pt-BR')} h ({equipmentAnalytics.remainingLifePercent}%)
+                                {equipmentAnalytics.remainingHours !== null && equipmentAnalytics.remainingLifePercent !== null
+                                  ? `${equipmentAnalytics.remainingHours.toLocaleString('pt-BR')} h (${equipmentAnalytics.remainingLifePercent}%)`
+                                  : 'Sem projeção'}
                               </strong>
                             </div>
                             <div className="flex items-center justify-between gap-1">
@@ -2015,7 +2058,9 @@ export default function CadastrosPage() {
                             <div className="mt-1 px-2 py-0.5 rounded-md bg-amber-100/80 border border-amber-200 flex justify-between items-center gap-1">
                               <span className="font-bold text-slate-800 whitespace-nowrap">Previsão de troca:</span>
                               <strong className="text-[#C2410C] font-black whitespace-nowrap">
-                                {equipmentAnalytics.projectedSwapDate.toLocaleDateString('pt-BR')}
+                                {equipmentAnalytics.projectedSwapDate
+                                  ? equipmentAnalytics.projectedSwapDate.toLocaleDateString('pt-BR')
+                                  : '—'}
                               </strong>
                             </div>
                           </div>
@@ -2088,13 +2133,21 @@ export default function CadastrosPage() {
                               Curva de Desgaste (ciclo atual)
                             </h4>
                           </div>
-                          <WearCurveChart
-                            initialMm={equipmentAnalytics.initialMm}
-                            currentMm={equipmentAnalytics.currentMm}
-                            limitMm={equipmentAnalytics.limitMm}
-                            currentHours={equipmentAnalytics.currentHours}
-                            projectedTotalHours={equipmentAnalytics.projectedTotalHours}
-                          />
+                          {equipmentAnalytics.currentMm !== null &&
+                          equipmentAnalytics.currentHours !== null &&
+                          equipmentAnalytics.projectedTotalHours !== null ? (
+                            <WearCurveChart
+                              initialMm={equipmentAnalytics.initialMm}
+                              currentMm={equipmentAnalytics.currentMm}
+                              limitMm={equipmentAnalytics.limitMm}
+                              currentHours={equipmentAnalytics.currentHours}
+                              projectedTotalHours={equipmentAnalytics.projectedTotalHours}
+                            />
+                          ) : (
+                            <div className="flex-1 flex items-center justify-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg p-6 text-center">
+                              Registre ao menos uma inspeção com espessura (mm) e horas de operação para gerar a curva de desgaste real.
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -3259,6 +3312,7 @@ export default function CadastrosPage() {
               <button
                 type="button"
                 onClick={() => setCreateDrawerOpen(false)}
+                aria-label="Fechar modal"
                 className="text-slate-300 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />

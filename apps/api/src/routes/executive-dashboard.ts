@@ -15,6 +15,7 @@ import {
   tags,
 } from '../db/schema.js';
 import { canAccessClient, requirePermission, resolveUserScope } from '../middleware/auth.js';
+import { isValidUuid } from '../utils/validation.js';
 
 /**
  * Dashboard Gerencial (tela inicial).
@@ -115,6 +116,16 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
         equipmentType?: string;
         componentType?: string;
       };
+
+      if (q.clientId && !isValidUuid(q.clientId)) {
+        return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      }
+      if (q.unitId && !isValidUuid(q.unitId)) {
+        return reply.code(400).send({ error: 'Identificador de unidade inválido.' });
+      }
+      if (q.areaId && !isValidUuid(q.areaId)) {
+        return reply.code(400).send({ error: 'Identificador de área inválido.' });
+      }
 
       const scope = await resolveUserScope(db, request.user);
       if (q.clientId && !canAccessClient(scope, q.clientId)) {
@@ -273,8 +284,8 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
           : [];
       const actsPeriod = activities.filter((a) => new Date(a.startedAt) >= periodStart);
 
-      // Latest inspection for each equipment (any date) for projections
-      const latestInspections =
+      // Latest inspection or blade replacement for each equipment (any date)
+      const latestEvents =
         eqIdSetF.size > 0
           ? await db
               .select()
@@ -282,14 +293,22 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
               .where(
                 and(
                   inArray(fieldActivities.equipmentId, [...eqIdSetF]),
-                  eq(fieldActivities.activityType, 'INSPECAO')
+                  inArray(fieldActivities.activityType, ['INSPECAO', 'SUBSTITUICAO_LAMINA', 'TROCA_COMPONENTE'])
                 )
               )
           : [];
-      const lastInspByEq = new Map<string, (typeof latestInspections)[number]>();
-      for (const ins of latestInspections) {
-        const cur = lastInspByEq.get(ins.equipmentId);
-        if (!cur || new Date(ins.startedAt) > new Date(cur.startedAt)) lastInspByEq.set(ins.equipmentId, ins);
+      const eventTs = (ev: (typeof latestEvents)[number]) =>
+        new Date(ev.finishedAt ?? ev.startedAt).getTime();
+      const lastInspByEq = new Map<string, (typeof latestEvents)[number]>();
+      const lastSwapByEq = new Map<string, (typeof latestEvents)[number]>();
+      for (const ev of latestEvents) {
+        if (ev.activityType === 'INSPECAO') {
+          const cur = lastInspByEq.get(ev.equipmentId);
+          if (!cur || eventTs(ev) > eventTs(cur)) lastInspByEq.set(ev.equipmentId, ev);
+        } else {
+          const cur = lastSwapByEq.get(ev.equipmentId);
+          if (!cur || eventTs(ev) > eventTs(cur)) lastSwapByEq.set(ev.equipmentId, ev);
+        }
       }
 
       // ---------- 3. KPIs ----------
@@ -302,16 +321,24 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
       // ---------- 4. Status dos componentes (ponderado pela quantidade instalada) ----------
       const status = { operacional: 0, atencao: 0, critico: 0, semInspecao: 0, total: 0 };
       const remainingByEq = new Map<string, number | null>();
+      const isResetBySwap = (eqId: string): boolean => {
+        const swap = lastSwapByEq.get(eqId);
+        if (!swap) return false;
+        const insp = lastInspByEq.get(eqId);
+        return !insp || eventTs(swap) >= eventTs(insp);
+      };
       for (const e of eqsF) {
         const qty = e.bladeQuantity || 1;
         const activeComp = compsF.find((c) => c.equipmentId === e.id && c.status === 'ATIVO');
         const lastInsp = lastInspByEq.get(e.id);
-        const remaining =
-          lastInsp?.remainingConditionPercent ??
-          (e.lastInspectionAt ? e.currentRemainingPercent ?? activeComp?.remainingConditionPercent ?? null : null);
+        const swappedAfterInsp = isResetBySwap(e.id);
+        const remaining = swappedAfterInsp
+          ? (e.currentRemainingPercent ?? 100)
+          : (lastInsp?.remainingConditionPercent ??
+            (e.lastInspectionAt ? e.currentRemainingPercent ?? activeComp?.remainingConditionPercent ?? null : null));
         remainingByEq.set(e.id, remaining ?? null);
         status.total += qty;
-        if (remaining === null || remaining === undefined || (!lastInsp && !e.lastInspectionAt)) {
+        if (remaining === null || remaining === undefined || (!lastInsp && !swappedAfterInsp && !e.lastInspectionAt)) {
           status.semInspecao += qty;
         } else if (remaining >= greenMin) status.operacional += qty;
         else if (remaining >= yellowMin) status.atencao += qty;
@@ -327,6 +354,8 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
       };
       const projections: Projection[] = [];
       for (const e of eqsF) {
+        if (isResetBySwap(e.id)) continue; // Brand-new blade cycle has no wear projection yet
+        if (e.operationalCondition === 'DESATIVADO' || e.operationalCondition === 'PARADO') continue;
         const tag = tagMapAll.get(e.tagId);
         const activeComp = compsF.find((c) => c.equipmentId === e.id && c.status === 'ATIVO');
         const lastInsp = lastInspByEq.get(e.id);
@@ -334,12 +363,14 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
         const measurements = (lastInsp?.measurementsJson ?? {}) as Record<string, unknown>;
         const initialMm = activeComp?.initialThicknessMm ?? 100;
         const limitMm = (initialMm * yellowMin) / 100;
+        // Prefer recorded remainingConditionPercent when present so Donut == Top 5 == Asset Card
+        const explicitRemPct = remainingByEq.get(e.id);
         const currentMmRaw =
-          (typeof measurements.espessura_mm === 'number' ? measurements.espessura_mm : null) ??
-          activeComp?.currentThicknessMm ??
-          (lastInsp?.remainingConditionPercent != null
-            ? (initialMm * lastInsp.remainingConditionPercent) / 100
-            : null);
+          explicitRemPct != null
+            ? (initialMm * explicitRemPct) / 100
+            : (typeof measurements.espessura_mm === 'number' ? measurements.espessura_mm : null) ??
+              activeComp?.currentThicknessMm ??
+              null;
         const hours = lastInsp?.operatingHoursAtEvent ?? activeComp?.recordedOperatingHours ?? null;
         if (currentMmRaw == null || hours == null || hours <= 0) continue;
         const wearMm = initialMm - currentMmRaw;
@@ -353,7 +384,7 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
         const daysToSwap = Math.round((projected.getTime() - now.getTime()) / 86400_000);
         projections.push({
           equipmentId: e.id,
-          currentPercent: Math.round((currentMmRaw / initialMm) * 100),
+          currentPercent: explicitRemPct != null ? Math.round(explicitRemPct) : Math.round((currentMmRaw / initialMm) * 100),
           daysToSwap,
           projectedDate: projected.toISOString(),
         });
@@ -550,7 +581,7 @@ export async function registerExecutiveDashboardRoutes(app: FastifyInstance, db:
           (o) =>
             (!q.clientId || o.clientId === q.clientId) &&
             (!q.unitId || o.unitId === q.unitId) &&
-            (eqIdSetF.has(o.equipmentId) || !eqListAll.some((e) => e.id === o.equipmentId))
+            eqIdSetF.has(o.equipmentId)
         )
         .filter((o) => o.status !== 'PERDIDA')
         .sort((a, b) => (b.estimatedValueBrl ?? 0) - (a.estimatedValueBrl ?? 0))

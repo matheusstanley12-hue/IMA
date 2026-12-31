@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { hasPermission } from '@proflux/shared';
 import { AppShell } from '@/components/AppShell';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getSession } from '@/lib/api';
 
 interface AlertItem {
   id: string;
@@ -48,16 +49,23 @@ export default function AlertasPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [canConfigure, setCanConfigure] = useState(false);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    const s = getSession();
+    setCanConfigure(Boolean(s && hasPermission(s.user.role, 'alerts:configure')));
+  }, []);
+
+  const loadAlerts = useCallback(async () => {
     const qs = new URLSearchParams();
     if (statusFilter) qs.set('status', statusFilter);
     if (severityFilter) qs.set('severity', severityFilter);
-    const [aRes, pRes] = await Promise.all([
-      apiFetch<{ items: AlertItem[] }>(`/api/alerts?${qs.toString()}`),
-      apiFetch<{ parameters: AlertParams }>('/api/alerts/parameters'),
-    ]);
+    const aRes = await apiFetch<{ items: AlertItem[] }>(`/api/alerts?${qs.toString()}`);
     setAlerts(aRes.items);
+  }, [statusFilter, severityFilter]);
+
+  const loadParams = useCallback(async () => {
+    const pRes = await apiFetch<{ parameters: AlertParams }>('/api/alerts/parameters');
     setParams(pRes.parameters);
     const ec = (pRes.parameters.emailConfigJson ?? {}) as Record<string, string>;
     const wc = (pRes.parameters.whatsappConfigJson ?? {}) as Record<string, string>;
@@ -72,11 +80,19 @@ export default function AlertasPage() {
       phoneNumber: wc.phoneNumber ?? '',
       instanceId: wc.instanceId ?? '',
     });
-  }, [statusFilter, severityFilter]);
+  }, []);
+
+  const load = useCallback(async () => {
+    await Promise.all([loadAlerts(), loadParams()]);
+  }, [loadAlerts, loadParams]);
 
   useEffect(() => {
-    load().catch((e) => setErr(e.message));
-  }, [load]);
+    loadParams().catch((e) => setErr(e.message));
+  }, [loadParams]);
+
+  useEffect(() => {
+    loadAlerts().catch((e) => setErr(e.message));
+  }, [loadAlerts]);
 
   const handleSaveParams = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -164,14 +180,16 @@ export default function AlertasPage() {
               Percentuais interpretados como <strong>condição remanescente útil da lâmina</strong> (sujeitos à homologação).
             </p>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleEvaluate}
-            className="px-3 py-2 rounded-lg bg-[#04132B] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-          >
-            Executar Verificação de Vencimentos (60d / 90d)
-          </button>
+          {canConfigure && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleEvaluate}
+              className="px-3 py-2 rounded-lg bg-[#04132B] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Executar Verificação de Vencimentos (60d / 90d)
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -294,13 +312,19 @@ export default function AlertasPage() {
           )}
         </div>
 
-        <button
-          type="submit"
-          disabled={busy}
-          className="px-4 py-2 rounded-lg bg-[#F96302] hover:bg-orange-600 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
-        >
-          {busy ? 'Salvando...' : 'Salvar Parâmetros'}
-        </button>
+        <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
+          Nota: as configurações de SMTP (E-mail) e WhatsApp são salvas no banco para futura integração com provedor externo — o disparo automático externo ainda não está ativo neste ambiente.
+        </div>
+
+        {canConfigure && (
+          <button
+            type="submit"
+            disabled={busy}
+            className="px-4 py-2 rounded-lg bg-[#F96302] hover:bg-orange-600 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+          >
+            {busy ? 'Salvando...' : 'Salvar Parâmetros'}
+          </button>
+        )}
       </form>
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">

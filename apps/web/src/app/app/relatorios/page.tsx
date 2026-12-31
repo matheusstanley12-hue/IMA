@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { FileDown, CheckCircle2, Globe, XCircle } from 'lucide-react';
+import { FileDown, CheckCircle2, Globe, X, XCircle } from 'lucide-react';
+import { hasPermission } from '@proflux/shared';
 import { AppShell } from '@/components/AppShell';
-import { apiFetch, downloadProtectedFile } from '@/lib/api';
+import { apiFetch, downloadProtectedFile, getSession } from '@/lib/api';
 
 interface ReportItem {
   id: string;
@@ -34,6 +35,14 @@ export default function RelatoriosPage() {
   const [approvalStatus, setApprovalStatus] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [canPublish, setCanPublish] = useState(false);
+  const [rejectModal, setRejectModal] = useState<{ report: ReportItem; notes: string } | null>(null);
+  const [rejectSaving, setRejectSaving] = useState(false);
+
+  useEffect(() => {
+    const s = getSession();
+    setCanPublish(Boolean(s && hasPermission(s.user.role, 'reports:publish')));
+  }, []);
 
   const load = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -66,23 +75,48 @@ export default function RelatoriosPage() {
   }, [load]);
 
   const validateReport = async (id: string, nextStatus: string) => {
-    let validationNotes: string | undefined;
     if (nextStatus === 'REJEITADO') {
-      const note = window.prompt('Informe o motivo da rejeição para correção pelo inspetor:');
-      if (note === null) return;
-      validationNotes = note.trim() || undefined;
+      const target = reports.find((x) => x.id === id);
+      if (target) {
+        setRejectModal({ report: target, notes: target.validationNotes ?? '' });
+        return;
+      }
     }
     setErr(null);
     setMsg(null);
     try {
       await apiFetch(`/api/reports/${id}/validate`, {
         method: 'PATCH',
-        body: JSON.stringify({ approvalStatus: nextStatus, validationNotes }),
+        body: JSON.stringify({ approvalStatus: nextStatus }),
       });
       setMsg(`Relatório atualizado para ${nextStatus}.`);
       await load();
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Erro ao atualizar status do relatório.');
+    }
+  };
+
+  const confirmRejectReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectModal) return;
+    setErr(null);
+    setMsg(null);
+    setRejectSaving(true);
+    try {
+      await apiFetch(`/api/reports/${rejectModal.report.id}/validate`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          approvalStatus: 'REJEITADO',
+          validationNotes: rejectModal.notes.trim() || 'Revisão solicitada pelo supervisor.',
+        }),
+      });
+      setMsg(`Relatório ${rejectModal.report.reportCode} devolvido para correção.`);
+      setRejectModal(null);
+      await load();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Erro ao rejeitar relatório.');
+    } finally {
+      setRejectSaving(false);
     }
   };
 
@@ -256,7 +290,7 @@ export default function RelatoriosPage() {
                           Aprovar
                         </button>
                       )}
-                      {r.approvalStatus !== 'PUBLICADO' && (
+                      {canPublish && r.approvalStatus !== 'PUBLICADO' && (
                         <button
                           type="button"
                           onClick={() => validateReport(r.id, 'PUBLICADO')}
@@ -284,6 +318,85 @@ export default function RelatoriosPage() {
           </table>
         </div>
       </div>
+
+      {rejectModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={confirmRejectReport}
+            className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="px-5 py-3.5 bg-red-700 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <XCircle className="w-4 h-4" />
+                <div>
+                  <h3 className="font-bold text-sm">Rejeitar {rejectModal.report.reportCode}</h3>
+                  <p className="text-[11px] text-red-100">
+                    {rejectModal.report.clientName} · {rejectModal.report.tagCode}
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setRejectModal(null)} className="cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Foto escura / fora de foco',
+                  'Falta medição de desgaste',
+                  'TAG ou equipamento incorreto',
+                  'Falta assinatura ou documento SMS',
+                ].map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    onClick={() =>
+                      setRejectModal((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              notes: prev.notes.trim() ? `${prev.notes.trim()}; ${reason}` : reason,
+                            }
+                          : null
+                      )
+                    }
+                    className="px-2 py-1 rounded-full bg-red-50 border border-red-200 text-red-800 hover:bg-red-100 text-[10.5px] font-semibold cursor-pointer"
+                  >
+                    + {reason}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Motivo da rejeição / orientação ao inspetor</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={rejectModal.notes}
+                  onChange={(e) => setRejectModal({ ...rejectModal, notes: e.target.value })}
+                  placeholder="Explique o que precisa ser corrigido antes de aprovar..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectModal(null)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={rejectSaving}
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {rejectSaving ? 'Enviando...' : 'Confirmar Rejeição'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </AppShell>
   );
 }

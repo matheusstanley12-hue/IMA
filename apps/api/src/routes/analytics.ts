@@ -22,6 +22,7 @@ import {
   resolveUserScope,
   validateHierarchyChain,
 } from '../middleware/auth.js';
+import { isValidUuid } from '../utils/validation.js';
 
 export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatabase) {
   // ---------------- SECTION 12: OPERATIONAL DASHBOARD ----------------
@@ -41,14 +42,32 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
         endDate?: string;
       };
 
+      for (const [label, val] of [
+        ['cliente', q.clientId],
+        ['unidade', q.unitId],
+        ['área', q.areaId],
+        ['TAG', q.tagId],
+        ['equipamento', q.equipmentId],
+        ['colaborador', q.executorUserId],
+      ] as const) {
+        if (val && !isValidUuid(val)) {
+          return reply.code(400).send({ error: `Identificador de ${label} inválido.` });
+        }
+      }
+
       const scope = await resolveUserScope(db, request.user);
       if (q.clientId && !canAccessClient(scope, q.clientId)) {
         return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
       }
-
       const actConditions = [];
       const eqConditions = [];
       const woConditions = [];
+
+      if (!scope.unrestricted && scope.unitIds.length > 0) {
+        actConditions.push(inArray(fieldActivities.unitId, scope.unitIds));
+        eqConditions.push(inArray(equipments.unitId, scope.unitIds));
+        woConditions.push(inArray(workOrders.unitId, scope.unitIds));
+      }
 
       if (q.clientId) {
         actConditions.push(eq(fieldActivities.clientId, q.clientId));
@@ -118,11 +137,18 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
 
       if (q.startDate) {
         const sd = new Date(q.startDate).getTime();
-        actList = actList.filter((a) => a.startedAt.getTime() >= sd);
+        if (Number.isFinite(sd)) {
+          actList = actList.filter((a) => a.startedAt.getTime() >= sd);
+        }
       }
       if (q.endDate) {
-        const ed = new Date(q.endDate).getTime();
-        actList = actList.filter((a) => a.startedAt.getTime() <= ed);
+        const rawEnd = /^\d{4}-\d{2}-\d{2}$/.test(q.endDate)
+          ? `${q.endDate}T23:59:59.999Z`
+          : q.endDate;
+        const ed = new Date(rawEnd).getTime();
+        if (Number.isFinite(ed)) {
+          actList = actList.filter((a) => a.startedAt.getTime() <= ed);
+        }
       }
 
       const eqList =
@@ -260,6 +286,9 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('reliability:read')] },
     async (request, reply) => {
       const { clientId } = request.query as { clientId?: string };
+      if (clientId && !isValidUuid(clientId)) {
+        return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      }
       const scope = await resolveUserScope(db, request.user);
       if (clientId && !canAccessClient(scope, clientId)) {
         return reply.code(403).send({ error: 'Acesso negado.' });
@@ -413,7 +442,9 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
       const eqList = scope.unrestricted
         ? await db.select().from(equipments)
         : scope.clientIds.length > 0
-          ? await db.select().from(equipments).where(inArray(equipments.clientId, scope.clientIds))
+          ? scope.unitIds.length > 0
+            ? await db.select().from(equipments).where(and(inArray(equipments.clientId, scope.clientIds), inArray(equipments.unitId, scope.unitIds)))
+            : await db.select().from(equipments).where(inArray(equipments.clientId, scope.clientIds))
           : [];
 
       const salesList = scope.unrestricted
@@ -558,6 +589,10 @@ export async function registerAnalyticsRoutes(app: FastifyInstance, db: AppDatab
         .safeParse(request.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, parsed.data.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para registrar remessa neste cliente.' });
       }
       if (parsed.data.unitId) {
         const check = await validateHierarchyChain(db, {

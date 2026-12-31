@@ -26,6 +26,7 @@ import {
   subareas,
   tags,
   technicalReports,
+  workOrderHistory,
   workOrders,
 } from '../db/schema.js';
 import {
@@ -36,6 +37,8 @@ import {
   type AuthUser,
 } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidUuid } from '../utils/validation.js';
+import { generateOrderNumber } from './work-orders.js';
 
 async function getAlertThresholds(db: AppDatabase) {
   const [row] = await db
@@ -72,9 +75,21 @@ async function processSingleActivity(
       .from(fieldActivities)
       .where(eq(fieldActivities.clientUuid, data.clientUuid));
     if (existing) {
+      const [existingReport] = await db
+        .select()
+        .from(technicalReports)
+        .where(eq(technicalReports.activityId, existing.id));
+      const [existingWo] = existing.workOrderId
+        ? await db.select().from(workOrders).where(eq(workOrders.id, existing.workOrderId))
+        : [undefined];
       return {
         status: 200,
-        body: { activity: existing, deduplicated: true },
+        body: {
+          activity: existing,
+          report: existingReport ?? null,
+          workOrder: existingWo ?? null,
+          deduplicated: true,
+        },
       };
     }
   }
@@ -103,12 +118,129 @@ async function processSingleActivity(
     Math.round((finishedAt.getTime() - startedAt.getTime()) / 60000)
   );
 
-  // 3. Insert Field Activity
+  const effectiveRemainingPercent =
+    typeof data.remainingConditionPercent === 'number'
+      ? data.remainingConditionPercent
+      : typeof data.wearPercent === 'number'
+        ? Math.max(0, Math.min(100, Number((100 - data.wearPercent).toFixed(1))))
+        : null;
+  const effectiveWearPercent =
+    typeof data.wearPercent === 'number'
+      ? data.wearPercent
+      : effectiveRemainingPercent !== null
+        ? Math.max(0, Math.min(100, Number((100 - effectiveRemainingPercent).toFixed(1))))
+        : null;
+  const nextSwapDateIso =
+    typeof data.nextSwapDays === 'number'
+      ? new Date(finishedAt.getTime() + data.nextSwapDays * 86400_000).toISOString()
+      : null;
+
+  const enrichedMeasurements: Record<string, unknown> = {
+    ...data.measurements,
+    ...(effectiveWearPercent !== null ? { desgaste_percent: effectiveWearPercent } : {}),
+    ...(data.nextSwapDays ? { proxima_troca_dias: data.nextSwapDays, proxima_troca_data: nextSwapDateIso } : {}),
+    ...(data.partQuantity ? { quantidade_pecas: data.partQuantity } : {}),
+  };
+
+  const enrichedResponses: Record<string, unknown> = {
+    ...data.formResponses,
+    ...(data.consultantName ? { consultor: data.consultantName } : {}),
+    ...(data.executorsTeam && data.executorsTeam.length > 0 ? { equipe_executante: data.executorsTeam } : {}),
+    ...(data.clientWorkOrderRef ? { numero_om: data.clientWorkOrderRef } : {}),
+    ...(data.workOrderType ? { tipo_om: data.workOrderType } : {}),
+    ...(data.wearMaterialDescription ? { material_desgaste: data.wearMaterialDescription } : {}),
+    ...(data.partQuantity ? { quantidade_pecas: data.partQuantity } : {}),
+    ...(effectiveWearPercent !== null ? { percentual_desgaste: effectiveWearPercent } : {}),
+    ...(data.nextSwapDays ? { proxima_troca_dias: data.nextSwapDays, proxima_troca_data: nextSwapDateIso } : {}),
+    ...(data.areaResponsibleName ? { responsavel_area: data.areaResponsibleName } : {}),
+    ...(data.clientSignatureDataUrl ? { assinatura_cliente: data.clientSignatureDataUrl } : {}),
+  };
+
+  // 3. Enforce Work Order on EVERY service so 100% of executions are recorded as OS history!
+  let resolvedWorkOrderId: string | null = null;
+  let autoCreatedWo: typeof workOrders.$inferSelect | null = null;
+  let existingWo: typeof workOrders.$inferSelect | null = null;
+
+  if (data.workOrderId) {
+    const [foundWo] = await db
+      .select()
+      .from(workOrders)
+      .where(and(eq(workOrders.id, data.workOrderId), eq(workOrders.clientId, data.clientId)));
+    if (foundWo) {
+      existingWo = foundWo;
+      resolvedWorkOrderId = foundWo.id;
+    }
+  }
+
+  if (!resolvedWorkOrderId) {
+    const orderNumber = await generateOrderNumber(db);
+    const woPriority =
+      data.equipmentStatusObserved === 'PARALISADO'
+        ? 'CRITICA'
+        : data.equipmentStatusObserved === 'COM_RESTRICAO'
+          ? 'ALTA'
+          : 'MEDIA';
+    const activityNames: Record<string, string> = {
+      INSPECAO: 'Inspeção Operacional',
+      INSTALACAO_RASPADOR: 'Instalação de Raspador',
+      INSTALACAO_EQUIPAMENTO: 'Instalação de Equipamento',
+      SUBSTITUICAO_LAMINA: 'Substituição de Lâmina',
+      TROCA_COMPONENTE: 'Troca de Componente',
+      REGISTRO_OCORRENCIA: 'Registro de Ocorrência',
+      OUTRA: 'Outra Atividade',
+    };
+    const woDesc =
+      data.statusReason?.trim() ||
+      data.technicalNotes?.trim() ||
+      `${activityNames[data.activityType] ?? data.activityType} aberta pelo executante em campo.`;
+
+    const [createdWo] = await db
+      .insert(workOrders)
+      .values({
+        orderNumber,
+        clientWorkOrderRef: data.clientWorkOrderRef ?? null,
+        clientId: data.clientId,
+        unitId: data.unitId,
+        areaId: data.areaId,
+        tagId: data.tagId,
+        equipmentId: data.equipmentId,
+        createdByUserId: user.id,
+        assignedToUserId: user.id,
+        teamMembersJson: data.executorsTeam ?? [],
+        priority: woPriority,
+        activityType: data.activityType,
+        description: woDesc,
+        scheduledDate: startedAt,
+        estimatedMinutes: durationMinutes,
+        actualMinutes: data.status === 'CONCLUIDA' ? durationMinutes : null,
+        completedAt: data.status === 'CONCLUIDA' ? finishedAt : null,
+        conclusionReport:
+          data.status === 'CONCLUIDA'
+            ? data.recommendations?.trim() || data.technicalNotes?.trim() || 'Concluída via checklist de campo.'
+            : null,
+        status: data.status === 'CONCLUIDA' ? 'CONCLUIDA' : 'EM_EXECUCAO',
+        openedFromField: true,
+      })
+      .returning();
+
+    autoCreatedWo = createdWo;
+    resolvedWorkOrderId = createdWo.id;
+
+    await db.insert(workOrderHistory).values({
+      workOrderId: createdWo.id,
+      changedByUserId: user.id,
+      fromStatus: null,
+      toStatus: 'ABERTA',
+      notes: 'Ordem de serviço aberta automaticamente pelo executante ao iniciar novo serviço em campo.',
+    });
+  }
+
+  // 4. Insert Field Activity linked to the guaranteed Work Order
   const [activity] = await db
     .insert(fieldActivities)
     .values({
       clientUuid: data.clientUuid ?? null,
-      workOrderId: data.workOrderId ?? null,
+      workOrderId: resolvedWorkOrderId,
       executorUserId: user.id,
       clientId: data.clientId,
       unitId: data.unitId,
@@ -125,27 +257,32 @@ async function processSingleActivity(
       longitude: data.longitude ?? null,
       technicalNotes: data.technicalNotes ?? null,
       recommendations: data.recommendations ?? null,
-      measurementsJson: data.measurements,
-      formResponsesJson: data.formResponses,
-      remainingConditionPercent: data.remainingConditionPercent ?? null,
+      measurementsJson: enrichedMeasurements,
+      formResponsesJson: enrichedResponses,
+      remainingConditionPercent: effectiveRemainingPercent,
       operatingHoursAtEvent: data.operatingHoursAtEvent ?? null,
       beltConditionObserved: data.beltConditionObserved ?? null,
       beltDamageNotes: data.beltDamageNotes ?? null,
+      equipmentStatusObserved: data.equipmentStatusObserved ?? null,
+      statusReason: data.statusReason ?? null,
       signatureDataUrl: data.signatureDataUrl ?? null,
       status: data.status,
       syncedAt: new Date(),
     })
     .returning();
 
-  // 4. Persist Media Attachments (Photos/Videos)
+  // 4. Persist Media Attachments (Photos/Videos) safely across local & serverless runtimes
   if (data.media && data.media.length > 0) {
-    const uploadDir =
-      process.env.UPLOAD_DIR
+    const uploadDir = process.env.VERCEL
+      ? '/tmp/proflux-uploads'
+      : process.env.UPLOAD_DIR
         ? path.resolve(process.cwd(), process.env.UPLOAD_DIR)
-        : process.env.VERCEL
-          ? '/tmp/proflux-uploads'
-          : path.resolve(process.cwd(), 'uploads');
-    fs.mkdirSync(uploadDir, { recursive: true });
+        : path.resolve(process.cwd(), 'uploads');
+    try {
+      fs.mkdirSync(uploadDir, { recursive: true });
+    } catch {
+      // Read-only filesystem fallback: dataBase64 stays persisted in Postgres
+    }
 
     for (const m of data.media) {
       let storagePath = m.url ?? '';
@@ -155,15 +292,19 @@ async function processSingleActivity(
         const buf = Buffer.from(cleanB64, 'base64');
         sizeBytes = buf.length;
         const safeName = `${activity.id}_${crypto.randomBytes(4).toString('hex')}_${path.basename(m.fileName)}`;
-        const fullPath = path.join(uploadDir, safeName);
-        fs.writeFileSync(fullPath, buf);
         storagePath = `/uploads/${safeName}`;
+        try {
+          fs.writeFileSync(path.join(uploadDir, safeName), buf);
+        } catch {
+          // Non-fatal on ephemeral/read-only runtimes; dataBase64 is stored in DB for PDF generation
+        }
       }
       await db.insert(activityMedia).values({
         activityId: activity.id,
         fileName: m.fileName,
         mimeType: m.mimeType,
         category: m.category,
+        photoStage: m.photoStage ?? 'GENERAL',
         caption: m.caption ?? null,
         storagePath,
         dataBase64: m.category === 'PHOTO' && m.dataBase64 ? m.dataBase64 : null,
@@ -215,7 +356,11 @@ async function processSingleActivity(
           calendarDays: lifespan.calendarDays,
           recordedOperatingHours:
             lifespan.operatingHoursSource === 'REAL_MEDIDO' ? lifespan.operatingHours : null,
-          remainingConditionPercent: data.remainingConditionPercent ?? 0,
+          remainingConditionPercent: effectiveRemainingPercent ?? 0,
+          currentThicknessMm:
+            typeof effectiveRemainingPercent === 'number' && prev.initialThicknessMm
+              ? Number(((prev.initialThicknessMm * effectiveRemainingPercent) / 100).toFixed(1))
+              : prev.currentThicknessMm,
           replacedByActivityId: activity.id,
           updatedAt: new Date(),
         })
@@ -272,15 +417,15 @@ async function processSingleActivity(
         updatedAt: new Date(),
       })
       .where(eq(equipments.id, data.equipmentId));
-  } else if (typeof data.remainingConditionPercent === 'number') {
-    const severity = classifyBladeCondition(data.remainingConditionPercent, thresholds);
+  } else if (typeof effectiveRemainingPercent === 'number') {
+    const severity = classifyBladeCondition(effectiveRemainingPercent, thresholds);
     const newOpCondition =
       severity === 'VERMELHO' ? 'CRITICO' : severity === 'AMARELO' ? 'ATENCAO' : 'NORMAL';
 
     await db
       .update(equipments)
       .set({
-        currentRemainingPercent: data.remainingConditionPercent,
+        currentRemainingPercent: effectiveRemainingPercent,
         operationalCondition: newOpCondition,
         lastInspectionAt: finishedAt,
         updatedAt: new Date(),
@@ -290,7 +435,7 @@ async function processSingleActivity(
     await db
       .update(components)
       .set({
-        remainingConditionPercent: data.remainingConditionPercent,
+        remainingConditionPercent: effectiveRemainingPercent,
         updatedAt: new Date(),
       })
       .where(
@@ -316,9 +461,9 @@ async function processSingleActivity(
           severity,
           title:
             severity === 'VERMELHO'
-              ? `Condição crítica de lâmina (${data.remainingConditionPercent}%)`
-              : `Atenção: desgaste avançado de lâmina (${data.remainingConditionPercent}%)`,
-          message: `TAG ${tagRow?.code ?? ''} — Equipamento ${eqRow?.model ?? ''} apresentou condição remanescente de ${data.remainingConditionPercent}%.`,
+              ? `Condição crítica de lâmina (${effectiveRemainingPercent}%)`
+              : `Atenção: desgaste avançado de lâmina (${effectiveRemainingPercent}%)`,
+          message: `TAG ${tagRow?.code ?? ''} — Equipamento ${eqRow?.model ?? ''} apresentou condição remanescente de ${effectiveRemainingPercent}%.`,
           status: 'ABERTO',
         })
         .returning();
@@ -330,10 +475,10 @@ async function processSingleActivity(
           equipmentId: data.equipmentId,
           sourceActivityId: activity.id,
           sourceAlertId: createdAlert.id,
-          triggerReason: `Condição remanescente crítica (${data.remainingConditionPercent}%) detectada em campo.`,
+          triggerReason: `Condição remanescente crítica (${effectiveRemainingPercent}%) detectada em campo.`,
           recommendedProduct: eqRow?.bladeModel ?? eqRow?.model ?? 'Lâmina de Reposição',
-          recommendedQuantity: eqRow?.bladeQuantity ?? 1,
-          remainingConditionPercent: data.remainingConditionPercent,
+          recommendedQuantity: data.partQuantity ?? eqRow?.bladeQuantity ?? 1,
+          remainingConditionPercent: effectiveRemainingPercent,
           status: 'IDENTIFICADA',
         });
       }
@@ -342,6 +487,58 @@ async function processSingleActivity(
     await db
       .update(equipments)
       .set({ lastInspectionAt: finishedAt, updatedAt: new Date() })
+      .where(eq(equipments.id, data.equipmentId));
+  }
+
+  // Explicit Operational Checklist Status for Mapa de Operação (PARALISADO / COM_RESTRICAO / OPERANDO_OK)
+  if (data.equipmentStatusObserved === 'PARALISADO') {
+    await db
+      .update(equipments)
+      .set({ operationalCondition: 'PARADO', updatedAt: new Date() })
+      .where(eq(equipments.id, data.equipmentId));
+    await db.insert(alerts).values({
+      clientId: data.clientId,
+      unitId: data.unitId,
+      equipmentId: data.equipmentId,
+      activityId: activity.id,
+      alertType: 'OCORRENCIA_CRITICA',
+      severity: 'VERMELHO',
+      title: `Equipamento PARALISADO: ${tagRow?.code ?? eqRow?.model ?? 'Equipamento'}`,
+      message:
+        data.statusReason?.trim() ||
+        data.technicalNotes?.trim() ||
+        'Equipamento sinalizado como paralisado no checklist operacional.',
+      status: 'ABERTO',
+    });
+  } else if (data.equipmentStatusObserved === 'COM_RESTRICAO') {
+    if (eqRow?.operationalCondition !== 'CRITICO') {
+      await db
+        .update(equipments)
+        .set({ operationalCondition: 'ATENCAO', updatedAt: new Date() })
+        .where(eq(equipments.id, data.equipmentId));
+    }
+    await db.insert(alerts).values({
+      clientId: data.clientId,
+      unitId: data.unitId,
+      equipmentId: data.equipmentId,
+      activityId: activity.id,
+      alertType: 'OCORRENCIA_CRITICA',
+      severity: 'AMARELO',
+      title: `Operando com restrição: ${tagRow?.code ?? eqRow?.model ?? 'Equipamento'}`,
+      message:
+        data.statusReason?.trim() ||
+        data.technicalNotes?.trim() ||
+        'Equipamento sinalizado operando com restrição no checklist operacional.',
+      status: 'ABERTO',
+    });
+  } else if (
+    data.equipmentStatusObserved === 'OPERANDO_OK' &&
+    data.activityType !== 'REGISTRO_OCORRENCIA' &&
+    !(typeof effectiveRemainingPercent === 'number' && effectiveRemainingPercent < thresholds.greenMinPercent)
+  ) {
+    await db
+      .update(equipments)
+      .set({ operationalCondition: 'NORMAL', updatedAt: new Date() })
       .where(eq(equipments.id, data.equipmentId));
   }
 
@@ -403,18 +600,41 @@ async function processSingleActivity(
     })
     .returning();
 
-  // Complete linked work order if applicable
-  if (data.workOrderId && data.status === 'CONCLUIDA') {
+  // Complete linked work order / record automatic completion history!
+  if (autoCreatedWo) {
+    await db.insert(workOrderHistory).values({
+      workOrderId: autoCreatedWo.id,
+      changedByUserId: user.id,
+      fromStatus: 'ABERTA',
+      toStatus: data.status === 'CONCLUIDA' ? 'CONCLUIDA' : 'EM_EXECUCAO',
+      notes:
+        data.status === 'CONCLUIDA'
+          ? `Concluída automaticamente pelo checklist de campo (Relatório ${report.reportCode}, ${durationMinutes} min).`
+          : `Serviço em execução em campo (Relatório ${report.reportCode}).`,
+    });
+  } else if (existingWo && data.status === 'CONCLUIDA' && existingWo.status !== 'CONCLUIDA' && existingWo.status !== 'CANCELADA') {
+    const reportText =
+      data.recommendations?.trim() ||
+      data.technicalNotes?.trim() ||
+      'Concluída automaticamente via checklist de campo.';
     await db
       .update(workOrders)
       .set({
         status: 'CONCLUIDA',
         actualMinutes: durationMinutes,
         completedAt: finishedAt,
-        conclusionReport: data.recommendations ?? data.technicalNotes ?? 'Concluída via aplicativo de campo.',
+        conclusionReport: reportText,
         updatedAt: new Date(),
       })
-      .where(eq(workOrders.id, data.workOrderId));
+      .where(eq(workOrders.id, existingWo.id));
+
+    await db.insert(workOrderHistory).values({
+      workOrderId: existingWo.id,
+      changedByUserId: user.id,
+      fromStatus: existingWo.status,
+      toStatus: 'CONCLUIDA',
+      notes: `Concluída automaticamente pelo checklist de campo (Relatório ${report.reportCode}, ${durationMinutes} min).`,
+    });
   }
 
   await writeAuditLog(db, {
@@ -434,7 +654,12 @@ async function processSingleActivity(
 
   return {
     status: 201,
-    body: { activity, report, deduplicated: false },
+    body: {
+      activity,
+      report,
+      workOrder: autoCreatedWo ?? existingWo,
+      deduplicated: false,
+    },
   };
 }
 
@@ -451,6 +676,17 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
         equipmentId?: string;
         activityType?: string;
       };
+      for (const [label, val] of [
+        ['cliente', q.clientId],
+        ['unidade', q.unitId],
+        ['área', q.areaId],
+        ['TAG', q.tagId],
+        ['equipamento', q.equipmentId],
+      ] as const) {
+        if (val && !isValidUuid(val)) {
+          return reply.code(400).send({ error: `Identificador de ${label} inválido.` });
+        }
+      }
       const scope = await resolveUserScope(db, request.user);
       if (q.clientId && !canAccessClient(scope, q.clientId)) {
         return reply.code(403).send({ error: 'Acesso negado.' });
@@ -490,6 +726,7 @@ export async function registerActivityRoutes(app: FastifyInstance, db: AppDataba
     { preHandler: [requirePermission('activities:read')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de atividade inválido.' });
       const [activity] = await db
         .select()
         .from(fieldActivities)

@@ -137,9 +137,9 @@ export default function ParquePage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold mb-3">Equipamentos por Estado (UF)</h3>
-              <div className="space-y-2">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col max-h-[300px]">
+              <h3 className="text-sm font-bold mb-3 shrink-0">Equipamentos por Estado (UF)</h3>
+              <div className="space-y-2 overflow-y-auto pr-1 flex-1">
                 {data.byState.length === 0 ? (
                   <p className="text-xs text-slate-400">Sem equipamentos cadastrados.</p>
                 ) : (
@@ -153,9 +153,9 @@ export default function ParquePage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold mb-3">Equipamentos por Cliente</h3>
-              <div className="space-y-2">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col max-h-[300px]">
+              <h3 className="text-sm font-bold mb-3 shrink-0">Equipamentos por Cliente</h3>
+              <div className="space-y-2 overflow-y-auto pr-1 flex-1">
                 {data.byClient.length === 0 ? (
                   <p className="text-xs text-slate-400">Nenhum cliente com equipamento instalado.</p>
                 ) : (
@@ -171,16 +171,16 @@ export default function ParquePage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold mb-3">Modelos Instalados</h3>
-              <div className="space-y-2">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col max-h-[300px]">
+              <h3 className="text-sm font-bold mb-3 shrink-0">Modelos Instalados ({data.byModel.length})</h3>
+              <div className="space-y-2 overflow-y-auto pr-1 flex-1">
                 {data.byModel.length === 0 ? (
                   <p className="text-xs text-slate-400">Nenhum modelo cadastrado.</p>
                 ) : (
                   data.byModel.map((m) => (
                     <div key={m.model} className="flex justify-between text-sm border-b border-slate-100 pb-1.5">
-                      <span className="font-medium">{m.model}</span>
-                      <span>{m.count}</span>
+                      <span className="font-medium truncate">{m.model}</span>
+                      <span className="shrink-0">{m.count}</span>
                     </div>
                   ))
                 )}
@@ -193,44 +193,59 @@ export default function ParquePage() {
       <form onSubmit={handleShipment} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
         <h3 className="text-sm font-bold text-slate-900">Registrar Remessa / Fornecimento</h3>
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-          <select
-            required
-            value={shipForm.clientId}
-            onChange={(e) => setShipForm({ ...shipForm, clientId: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          >
-            <option value="">Cliente *</option>
-            {clients.map((c) => <option key={c.id} value={c.id}>{c.tradeName}</option>)}
-          </select>
-          <select
-            value={shipForm.itemType}
-            onChange={(e) => setShipForm({ ...shipForm, itemType: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          >
-            <option value="EQUIPAMENTO">Equipamento</option>
-            <option value="LAMINA">Lâmina</option>
-            <option value="COMPONENTE">Componente</option>
-          </select>
-          <input
-            required
-            placeholder="Modelo *"
-            value={shipForm.productModel}
-            onChange={(e) => setShipForm({ ...shipForm, productModel: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <input
-            type="number"
-            min={1}
-            value={shipForm.quantity}
-            onChange={(e) => setShipForm({ ...shipForm, quantity: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <input
-            placeholder="NF / Remessa"
-            value={shipForm.documentNumber}
-            onChange={(e) => setShipForm({ ...shipForm, documentNumber: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Cliente *</label>
+            <select
+              required
+              value={shipForm.clientId}
+              onChange={(e) => setShipForm({ ...shipForm, clientId: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            >
+              <option value="">Selecione...</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.tradeName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tipo</label>
+            <select
+              value={shipForm.itemType}
+              onChange={(e) => setShipForm({ ...shipForm, itemType: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            >
+              <option value="EQUIPAMENTO">Equipamento</option>
+              <option value="LAMINA">Lâmina</option>
+              <option value="COMPONENTE">Componente</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Modelo *</label>
+            <input
+              required
+              placeholder="Ex: PU12 / PC10"
+              value={shipForm.productModel}
+              onChange={(e) => setShipForm({ ...shipForm, productModel: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Quantidade *</label>
+            <input
+              type="number"
+              min={1}
+              value={shipForm.quantity}
+              onChange={(e) => setShipForm({ ...shipForm, quantity: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">NF / Remessa</label>
+            <input
+              placeholder="Ex: NF-1234"
+              value={shipForm.documentNumber}
+              onChange={(e) => setShipForm({ ...shipForm, documentNumber: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
         </div>
         <button
           type="submit"

@@ -11,8 +11,9 @@ import {
   validateHierarchyChain,
 } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidUuid } from '../utils/validation.js';
 
-async function generateOrderNumber(db: AppDatabase): Promise<string> {
+export async function generateOrderNumber(db: AppDatabase): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `OS-${year}-`;
   const existing = await db.select({ orderNumber: workOrders.orderNumber }).from(workOrders);
@@ -37,6 +38,12 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
         status?: string;
         priority?: string;
       };
+      if (q.clientId && !isValidUuid(q.clientId)) {
+        return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      }
+      if (q.unitId && !isValidUuid(q.unitId)) {
+        return reply.code(400).send({ error: 'Identificador de unidade inválido.' });
+      }
       const scope = await resolveUserScope(db, request.user);
       if (q.clientId && !canAccessClient(scope, q.clientId)) {
         return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
@@ -48,7 +55,14 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
         if (scope.clientIds.length === 0) return { items: [] };
         conditions.push(inArray(workOrders.clientId, scope.clientIds));
       }
-      if (q.unitId) conditions.push(eq(workOrders.unitId, q.unitId));
+      if (q.unitId) {
+        if (!scope.unrestricted && scope.unitIds.length > 0 && !scope.unitIds.includes(q.unitId)) {
+          return reply.code(403).send({ error: 'Acesso negado a esta unidade.' });
+        }
+        conditions.push(eq(workOrders.unitId, q.unitId));
+      } else if (!scope.unrestricted && scope.unitIds.length > 0) {
+        conditions.push(inArray(workOrders.unitId, scope.unitIds));
+      }
       if (q.status) conditions.push(eq(workOrders.status, q.status));
       if (q.priority) conditions.push(eq(workOrders.priority, q.priority));
 
@@ -128,7 +142,10 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
           description: parsed.data.description,
           scheduledDate: parsed.data.scheduledDate ? new Date(parsed.data.scheduledDate) : null,
           estimatedMinutes: parsed.data.estimatedMinutes ?? null,
-          status: parsed.data.scheduledDate ? 'PROGRAMADA' : parsed.data.status,
+          status:
+            parsed.data.scheduledDate && parsed.data.status === 'ABERTA'
+              ? 'PROGRAMADA'
+              : parsed.data.status,
           openedFromField: parsed.data.openedFromField || request.user.role === 'INSPECTOR',
         })
         .returning();
@@ -163,6 +180,7 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('work_orders:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de OS inválido.' });
       const parsed = z
         .object({
           status: z.enum(WORK_ORDER_STATUSES),
@@ -200,7 +218,10 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
           conclusionReport: parsed.data.conclusionReport ?? existing.conclusionReport,
           startedAt:
             parsed.data.status === 'EM_EXECUCAO' && !existing.startedAt ? now : existing.startedAt,
-          completedAt: parsed.data.status === 'CONCLUIDA' ? now : existing.completedAt,
+          completedAt:
+            parsed.data.status === 'CONCLUIDA'
+              ? (existing.completedAt ?? now)
+              : existing.completedAt,
           updatedAt: now,
         })
         .where(eq(workOrders.id, id))
@@ -235,6 +256,7 @@ export async function registerWorkOrderRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('work_orders:read')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de OS inválido.' });
       const [wo] = await db.select().from(workOrders).where(eq(workOrders.id, id));
       if (!wo) return reply.code(404).send({ error: 'Ordem de serviço não encontrada.' });
       const scope = await resolveUserScope(db, request.user);

@@ -16,6 +16,7 @@ import {
   FileText,
   Home,
   LogOut,
+  MapPin,
   Menu,
   ShieldCheck,
   Smartphone,
@@ -27,7 +28,9 @@ import {
 import { clearSession, getSession, type StoredSession } from '@/lib/api';
 
 const NAV_ITEMS = [
-  { href: '/app', label: 'Dashboard Operacional', icon: BarChart3 },
+  { href: '/app', label: 'Dashboard Gerencial', icon: BarChart3 },
+  { href: '/app/mapa', label: 'Mapa de Operação', icon: MapPin },
+  { href: '/app/operacional', label: 'Dashboard Operacional', icon: Activity },
   { href: '/app/cadastros', label: 'Cadastros & Ativos', icon: Building2 },
   { href: '/app/ordens', label: 'Ordens de Serviço', icon: Wrench },
   { href: '/app/confiabilidade', label: 'Confiabilidade', icon: Activity },
@@ -113,10 +116,10 @@ export function AppShell({
               />
             </Link>
 
-            <span className="hidden sm:block h-8 w-px bg-white/20 mx-3.5 shrink-0" />
+            <span className="hidden md:block h-8 w-px bg-white/20 mx-3.5 shrink-0" />
 
             {/* IMA Equipamentos Industriais Logo */}
-            <Link href="/app" className="hidden sm:flex items-center shrink-0">
+            <Link href="/app" className="hidden md:flex items-center shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/logo-ima.png"
@@ -125,10 +128,10 @@ export function AppShell({
               />
             </Link>
 
-            <span className="hidden md:block h-8 w-px bg-white/20 mx-3.5 shrink-0" />
+            <span className="hidden lg:block h-8 w-px bg-white/20 mx-3.5 shrink-0" />
 
             {/* Title & Subtitle */}
-            <div className="hidden md:flex flex-col min-w-0">
+            <div className="hidden lg:flex flex-col min-w-0">
               <h1 className="text-[16.5px] font-bold text-white leading-tight truncate">
                 {title}
               </h1>
@@ -142,22 +145,35 @@ export function AppShell({
 
           {/* Right Navigation Links */}
           {navPreset === 'dashboard' ? (
-            <div className="flex items-center gap-2 sm:gap-3 text-[11px] font-semibold">
+            <div className="flex items-center gap-1 sm:gap-2 text-[11px] font-semibold shrink-0">
               <Link
                 href="/app"
-                className={`flex flex-col items-center justify-center px-3.5 py-1.5 rounded-lg transition ${
+                className={`flex flex-col items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
                   pathname === '/app'
                     ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
                     : 'text-white/85 hover:text-white hover:bg-white/10'
                 }`}
               >
-                <Home className="w-[18px] h-[18px] mb-0.5 fill-current" />
+                <Home className="w-[17px] h-[17px] mb-0.5 fill-current" />
                 <span>Dashboard</span>
               </Link>
 
               <Link
+                href="/app/mapa"
+                title="Mapa de Operação"
+                className={`flex flex-col items-center justify-center px-2.5 py-1.5 rounded-lg transition whitespace-nowrap ${
+                  pathname === '/app/mapa'
+                    ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
+                    : 'text-white/85 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <MapPin className="w-[17px] h-[17px] mb-0.5 text-[#F96302]" />
+                <span>Mapa</span>
+              </Link>
+
+              <Link
                 href="/app/cadastros"
-                className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-lg transition ${
+                className={`flex flex-col items-center justify-center px-2.5 py-1.5 rounded-lg transition whitespace-nowrap ${
                   pathname === '/app/cadastros'
                     ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
                     : 'text-white/85 hover:text-white hover:bg-white/10'
@@ -178,7 +194,7 @@ export function AppShell({
                 <button
                   type="button"
                   className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                    pathname !== '/app' && pathname !== '/app/cadastros'
+                    pathname !== '/app' && pathname !== '/app/cadastros' && pathname !== '/app/mapa'
                       ? 'bg-[#1D4E89] text-white shadow-inner border border-white/15'
                       : 'text-white/85 hover:text-white hover:bg-white/10'
                   }`}
@@ -194,9 +210,17 @@ export function AppShell({
                         <div className="my-1 border-t border-slate-100" />
                       </>
                     )}
+                    <Link href="/app/mapa" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold text-[#F96302]">
+                      <MapPin className="w-3.5 h-3.5" />
+                      Mapa de Operação
+                    </Link>
                     <Link href="/app/ordens" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
                       <Wrench className="w-3.5 h-3.5 text-[#0D6EFD]" />
                       Ordens de Serviço
+                    </Link>
+                    <Link href="/app/operacional" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                      <Activity className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                      Dashboard Operacional
                     </Link>
                     <Link href="/app/confiabilidade" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
                       <Activity className="w-3.5 h-3.5 text-[#0D6EFD]" />
@@ -226,6 +250,14 @@ export function AppShell({
                       <Smartphone className="w-3.5 h-3.5" />
                       App Campo (Offline)
                     </Link>
+                    <a
+                      href="/downloads/ima-campo.apk"
+                      download="IMA-Campo-v1.0.apk"
+                      className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-orange-50 font-semibold text-[#F96302]"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      Baixar APK Android (IMA Campo)
+                    </a>
                   </div>
                 )}
               </div>
@@ -287,7 +319,7 @@ export function AppShell({
               </div>
             </div>
           ) : (
-            <div className="flex items-center gap-4 lg:gap-6 text-[13px] font-medium">
+            <div className="flex items-center gap-2.5 sm:gap-4 lg:gap-6 text-[12px] sm:text-[13px] font-medium shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -297,7 +329,7 @@ export function AppShell({
                 className="inline-flex items-center gap-1.5 text-white/95 hover:text-sky-200 transition cursor-pointer"
               >
                 <Home className="w-4 h-4 fill-white/90 text-white" />
-                <span>Início</span>
+                <span className="hidden sm:inline">Início</span>
               </button>
 
             {/* Indicadores Dropdown */}
@@ -319,6 +351,14 @@ export function AppShell({
                 <div className="absolute right-0 top-9 w-56 rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xl py-1.5 text-xs z-50">
                   <Link href="/app" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
                     <BarChart3 className="w-3.5 h-3.5 text-[#0D6EFD]" />
+                    Dashboard Gerencial
+                  </Link>
+                  <Link href="/app/mapa" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold text-[#F96302]">
+                    <MapPin className="w-3.5 h-3.5" />
+                    Mapa de Operação (Brasil)
+                  </Link>
+                  <Link href="/app/operacional" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
+                    <Activity className="w-3.5 h-3.5 text-[#0D6EFD]" />
                     Dashboard Operacional
                   </Link>
                   <Link href="/app/confiabilidade" className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 font-semibold">
@@ -401,6 +441,14 @@ export function AppShell({
                     <Smartphone className="w-3.5 h-3.5" />
                     App Campo (Offline)
                   </Link>
+                  <a
+                    href="/downloads/ima-campo.apk"
+                    download="IMA-Campo-v1.0.apk"
+                    className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-orange-50 font-semibold text-[#F96302]"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Baixar APK Android (IMA Campo)
+                  </a>
                 </div>
               )}
             </div>
@@ -550,6 +598,15 @@ export function AppShell({
               <Smartphone className="w-4 h-4 shrink-0" />
               <span>App Campo (Offline)</span>
             </Link>
+            <a
+              href="/downloads/ima-campo.apk"
+              download="IMA-Campo-v1.0.apk"
+              onClick={() => setMobileOpen(false)}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold text-[#F96302] hover:bg-slate-800/80"
+            >
+              <Smartphone className="w-4 h-4 shrink-0" />
+              <span>Baixar APK Android</span>
+            </a>
             {session.user.role === 'ADMIN' && (
               <Link
                 href="/portal"

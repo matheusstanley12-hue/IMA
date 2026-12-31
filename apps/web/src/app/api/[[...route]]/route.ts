@@ -158,7 +158,11 @@ function dispatchToFastify(
     };
 
     nodeRes.on('error', reject);
-    app.routing(nodeReq, nodeRes);
+    try {
+      app.routing(nodeReq, nodeRes);
+    } catch (err) {
+      reject(err);
+    }
   });
 }
 

@@ -207,6 +207,11 @@ export default function FormulariosPage() {
   const handleSaveUserAndScopes = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editUser) return;
+    const pwd = editUserForm.password.trim();
+    if (pwd.length > 0 && pwd.length < 8) {
+      setErr('A nova senha deve ter no mínimo 8 caracteres (ou deixe em branco para manter a atual).');
+      return;
+    }
     setSaving(true);
     setErr(null);
     setMsg(null);
@@ -216,8 +221,8 @@ export default function FormulariosPage() {
         role: editUserForm.role,
         clientId: editUserForm.clientId || null,
       };
-      if (editUserForm.password.trim().length >= 8) {
-        payload.password = editUserForm.password.trim();
+      if (pwd.length >= 8) {
+        payload.password = pwd;
       }
       await apiFetch(`/api/users/${editUser.id}`, {
         method: 'PATCH',
@@ -650,7 +655,7 @@ export default function FormulariosPage() {
                 <div className="font-bold text-slate-800">Adicionar Novo Campo</div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                   <input
-                    placeholder="Rótulo do Campo (ex: Desalinhamento da Correia)"
+                    placeholder="Rótulo (ex: Desalinhamento)"
                     value={newField.label}
                     onChange={(e) => setNewField({ ...newField, label: e.target.value })}
                     className="px-3 py-2 rounded-lg border border-slate-300 bg-white"

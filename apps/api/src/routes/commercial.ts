@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { createCommercialSaleSchema, updateOpportunitySchema } from '@proflux/shared';
 import type { AppDatabase } from '../db/index.js';
 import {
@@ -9,15 +9,26 @@ import {
   components,
   equipments,
 } from '../db/schema.js';
-import { requirePermission, validateHierarchyChain } from '../middleware/auth.js';
+import { canAccessClient, requirePermission, resolveUserScope, validateHierarchyChain } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidUuid } from '../utils/validation.js';
 
 export async function registerCommercialRoutes(app: FastifyInstance, db: AppDatabase) {
   // ---------------- SALES (SEPARATE FROM FIELD REPLACEMENTS) ----------------
   app.get(
     '/api/commercial/sales',
     { preHandler: [requirePermission('commercial:read')] },
-    async () => {
+    async (request) => {
+      const scope = await resolveUserScope(db, request.user);
+      if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        const items = await db
+          .select()
+          .from(commercialSales)
+          .where(inArray(commercialSales.clientId, scope.clientIds))
+          .orderBy(desc(commercialSales.saleDate));
+        return { items };
+      }
       const items = await db
         .select()
         .from(commercialSales)
@@ -33,6 +44,10 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
       const parsed = createCommercialSaleSchema.safeParse(request.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
+      }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, parsed.data.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para registrar venda neste cliente.' });
       }
       if (parsed.data.unitId) {
         const check = await validateHierarchyChain(db, {
@@ -72,7 +87,17 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
   app.get(
     '/api/commercial/opportunities',
     { preHandler: [requirePermission('commercial:read')] },
-    async () => {
+    async (request) => {
+      const scope = await resolveUserScope(db, request.user);
+      if (!scope.unrestricted) {
+        if (scope.clientIds.length === 0) return { items: [] };
+        const items = await db
+          .select()
+          .from(commercialOpportunities)
+          .where(inArray(commercialOpportunities.clientId, scope.clientIds))
+          .orderBy(desc(commercialOpportunities.createdAt));
+        return { items };
+      }
       const items = await db
         .select()
         .from(commercialOpportunities)
@@ -86,6 +111,7 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
     { preHandler: [requirePermission('commercial:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
       const parsed = updateOpportunitySchema.safeParse(request.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
@@ -95,6 +121,10 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
         .from(commercialOpportunities)
         .where(eq(commercialOpportunities.id, id));
       if (!existing) return reply.code(404).send({ error: 'Oportunidade não encontrada.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para alterar oportunidade deste cliente.' });
+      }
 
       const [updated] = await db
         .update(commercialOpportunities)
@@ -116,14 +146,34 @@ export async function registerCommercialRoutes(app: FastifyInstance, db: AppData
   app.get(
     '/api/commercial/intelligence',
     { preHandler: [requirePermission('commercial:read')] },
-    async () => {
-      const [sales, opps, eqList, compList, clientList] = await Promise.all([
-        db.select().from(commercialSales),
-        db.select().from(commercialOpportunities),
-        db.select().from(equipments),
-        db.select().from(components),
-        db.select().from(clients),
-      ]);
+    async (request) => {
+      const scope = await resolveUserScope(db, request.user);
+      if (!scope.unrestricted && scope.clientIds.length === 0) {
+        return {
+          kpis: { totalRevenueBrl: 0, totalSalesCount: 0, openOpportunities: 0, equipmentsNeedingIntervention: 0 },
+          demandForecast: { sufficientData: false, message: 'Sem dados disponíveis no escopo atual.', estimatedMonthlyBlades: null },
+          topBladeBuyers: [],
+          topSellingModels: [],
+          monthlyConsumption: [],
+          nearReplacement: [],
+          opportunities: [],
+        };
+      }
+      const [sales, opps, eqList, compList, clientList] = scope.unrestricted
+        ? await Promise.all([
+            db.select().from(commercialSales),
+            db.select().from(commercialOpportunities),
+            db.select().from(equipments),
+            db.select().from(components),
+            db.select().from(clients),
+          ])
+        : await Promise.all([
+            db.select().from(commercialSales).where(inArray(commercialSales.clientId, scope.clientIds)),
+            db.select().from(commercialOpportunities).where(inArray(commercialOpportunities.clientId, scope.clientIds)),
+            db.select().from(equipments).where(inArray(equipments.clientId, scope.clientIds)),
+            db.select().from(components).where(inArray(components.clientId, scope.clientIds)),
+            db.select().from(clients).where(inArray(clients.id, scope.clientIds)),
+          ]);
 
       const clientMap = new Map(clientList.map((c) => [c.id, c.tradeName]));
 

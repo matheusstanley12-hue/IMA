@@ -6,6 +6,7 @@ import type { AppDatabase } from '../db/index.js';
 import { formTemplates, formTemplateVersions } from '../db/schema.js';
 import { requirePermission } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidUuid } from '../utils/validation.js';
 
 export async function registerFormRoutes(app: FastifyInstance, db: AppDatabase) {
   app.get(
@@ -100,6 +101,7 @@ export async function registerFormRoutes(app: FastifyInstance, db: AppDatabase) 
     { preHandler: [requirePermission('forms:manage')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de formulário inválido.' });
       const parsed = z.object({ fields: z.array(formFieldSchema).min(1) }).safeParse(request.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: 'Campos inválidos', details: parsed.error.flatten() });

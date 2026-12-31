@@ -331,54 +331,70 @@ export default function ComercialPage() {
       <form onSubmit={handleCreateSale} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 mb-6">
         <h3 className="text-sm font-bold text-slate-900">Registrar Venda Efetiva (NF Comercial)</h3>
         <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
-          <select
-            required
-            value={saleForm.clientId}
-            onChange={(e) => setSaleForm({ ...saleForm, clientId: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          >
-            <option value="">Cliente *</option>
-            {clients.map((c) => <option key={c.id} value={c.id}>{c.tradeName}</option>)}
-          </select>
-          <select
-            value={saleForm.itemType}
-            onChange={(e) => setSaleForm({ ...saleForm, itemType: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          >
-            <option value="LAMINA">Lâmina</option>
-            <option value="EQUIPAMENTO">Equipamento</option>
-            <option value="COMPONENTE">Componente</option>
-            <option value="SERVICO">Serviço</option>
-          </select>
-          <input
-            required
-            placeholder="Modelo do Produto *"
-            value={saleForm.productModel}
-            onChange={(e) => setSaleForm({ ...saleForm, productModel: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <input
-            type="number"
-            min={1}
-            placeholder="Qtd"
-            value={saleForm.quantity}
-            onChange={(e) => setSaleForm({ ...saleForm, quantity: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="Valor Unit. (R$)"
-            value={saleForm.unitPriceBrl}
-            onChange={(e) => setSaleForm({ ...saleForm, unitPriceBrl: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <input
-            placeholder="Nº NF"
-            value={saleForm.invoiceNumber}
-            onChange={(e) => setSaleForm({ ...saleForm, invoiceNumber: e.target.value })}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Cliente *</label>
+            <select
+              required
+              value={saleForm.clientId}
+              onChange={(e) => setSaleForm({ ...saleForm, clientId: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            >
+              <option value="">Selecione...</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.tradeName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tipo</label>
+            <select
+              value={saleForm.itemType}
+              onChange={(e) => setSaleForm({ ...saleForm, itemType: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            >
+              <option value="LAMINA">Lâmina</option>
+              <option value="EQUIPAMENTO">Equipamento</option>
+              <option value="COMPONENTE">Componente</option>
+              <option value="SERVICO">Serviço</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Modelo *</label>
+            <input
+              required
+              placeholder="Ex: PU12"
+              value={saleForm.productModel}
+              onChange={(e) => setSaleForm({ ...saleForm, productModel: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Quantidade *</label>
+            <input
+              type="number"
+              min={1}
+              value={saleForm.quantity}
+              onChange={(e) => setSaleForm({ ...saleForm, quantity: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Valor Unit. (R$)</label>
+            <input
+              type="number"
+              step="0.01"
+              value={saleForm.unitPriceBrl}
+              onChange={(e) => setSaleForm({ ...saleForm, unitPriceBrl: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nº NF</label>
+            <input
+              placeholder="Ex: NF-9901"
+              value={saleForm.invoiceNumber}
+              onChange={(e) => setSaleForm({ ...saleForm, invoiceNumber: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
         </div>
         <button
           type="submit"

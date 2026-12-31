@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
-import { createUserSchema, loginSchema, type UserRole } from '@proflux/shared';
+import { createUserSchema, loginSchema, USER_ROLES, type UserRole } from '@proflux/shared';
 import type { AppDatabase } from '../db/index.js';
-import { auditLogs, userScopes, users } from '../db/schema.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { auditLogs, clients, userScopes, users } from '../db/schema.js';
+import { authenticate, requirePermission, validateHierarchyChain } from '../middleware/auth.js';
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidUuid } from '../utils/validation.js';
 
 export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) {
   app.post('/api/auth/login', async (request, reply) => {
@@ -101,6 +102,10 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
           error: 'Usuários com perfil CLIENT devem estar vinculados a um cliente específico.',
         });
       }
+      if (parsed.data.clientId) {
+        const [cl] = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, parsed.data.clientId));
+        if (!cl) return reply.code(400).send({ error: 'Cliente vinculado não encontrado.' });
+      }
 
       const emailNormalized = parsed.data.email.trim().toLowerCase();
       const existing = await db.select().from(users).where(eq(users.email, emailNormalized));
@@ -164,20 +169,47 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
     { preHandler: [requirePermission('users:manage')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de usuário inválido.' });
       const body = request.body as {
         name?: string;
         role?: string;
         active?: boolean;
         password?: string;
+        phone?: string | null;
         clientId?: string | null;
       };
       const [existing] = await db.select().from(users).where(eq(users.id, id));
       if (!existing) return reply.code(404).send({ error: 'Usuário não encontrado.' });
 
+      if (body.active === false && id === request.user.id) {
+        return reply.code(400).send({ error: 'Você não pode desativar o próprio usuário.' });
+      }
+      if (body.role !== undefined && !(USER_ROLES as readonly string[]).includes(body.role)) {
+        return reply.code(400).send({ error: 'Perfil de acesso inválido.' });
+      }
+      const nextRole = body.role ?? existing.role;
+      const nextClientId = body.clientId !== undefined ? body.clientId : existing.clientId;
+      if (nextRole === 'CLIENT' && !nextClientId) {
+        return reply.code(400).send({
+          error: 'Usuários com perfil CLIENT devem estar vinculados a um cliente específico.',
+        });
+      }
+      if (nextClientId) {
+        if (!isValidUuid(nextClientId)) {
+          return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+        }
+        const [cl] = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, nextClientId));
+        if (!cl) return reply.code(400).send({ error: 'Cliente vinculado não encontrado.' });
+      }
+      if (body.password !== undefined && body.password.length > 0 && body.password.length < 8) {
+        return reply.code(400).send({ error: 'A nova senha deve ter no mínimo 8 caracteres.' });
+      }
+
       const updates: Record<string, unknown> = { updatedAt: new Date() };
       if (typeof body.name === 'string' && body.name.trim().length >= 2) updates.name = body.name.trim();
       if (typeof body.role === 'string') updates.role = body.role;
       if (typeof body.active === 'boolean') updates.active = body.active;
+      if (body.phone !== undefined) updates.phone = body.phone ? String(body.phone).trim().slice(0, 30) : null;
       if (body.clientId !== undefined) updates.clientId = body.clientId;
       if (typeof body.password === 'string' && body.password.length >= 8) {
         updates.passwordHash = hashPassword(body.password);
@@ -201,6 +233,7 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
         email: updated.email,
         role: updated.role,
         clientId: updated.clientId,
+        phone: updated.phone,
         active: updated.active,
       });
     }
@@ -209,7 +242,10 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
   app.get(
     '/api/users/executors',
     { preHandler: [authenticate] },
-    async () => {
+    async (request, reply) => {
+      if (request.user.role === 'CLIENT') {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       const list = await db
         .select({
           id: users.id,
@@ -230,6 +266,9 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
     { preHandler: [requirePermission('users:manage')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de usuário inválido.' });
+      const [targetUser] = await db.select({ id: users.id }).from(users).where(eq(users.id, id));
+      if (!targetUser) return reply.code(404).send({ error: 'Usuário não encontrado.' });
       const body = request.body as {
         scopes?: Array<{
           clientId: string;
@@ -240,6 +279,15 @@ export async function registerAuthRoutes(app: FastifyInstance, db: AppDatabase) 
       };
       if (!Array.isArray(body?.scopes)) {
         return reply.code(400).send({ error: 'Campo "scopes" deve ser uma lista.' });
+      }
+      for (const sc of body.scopes) {
+        const check = await validateHierarchyChain(db, {
+          clientId: sc.clientId,
+          unitId: sc.unitId ?? undefined,
+          areaId: sc.areaId ?? undefined,
+          equipmentId: sc.equipmentId ?? undefined,
+        });
+        if (!check.ok) return reply.code(400).send({ error: check.error ?? 'Escopo inválido.' });
       }
       await db.delete(userScopes).where(eq(userScopes.userId, id));
       if (body.scopes.length > 0) {

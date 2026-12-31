@@ -30,6 +30,9 @@ import {
   validateHierarchyChain,
 } from '../middleware/auth.js';
 import { writeAuditLog } from '../utils/audit.js';
+import { isValidExcelBuffer, isValidUuid } from '../utils/validation.js';
+import { BRAZILIAN_STATES, OPERATIONAL_CONDITIONS, SCRAPER_POSITIONS, SUPPLY_MODES } from '@proflux/shared';
+import { z } from 'zod';
 
 export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatabase) {
   // ---------------- CLIENTS ----------------
@@ -93,6 +96,11 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, id)) {
+        return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
+      }
       const body = request.body as {
         legalName?: string;
         tradeName?: string;
@@ -127,6 +135,11 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, id)) {
+        return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
+      }
       const [existing] = await db.select().from(clients).where(eq(clients.id, id));
       if (!existing) return reply.code(404).send({ error: 'Cliente não encontrado.' });
       await db.delete(clients).where(eq(clients.id, id));
@@ -150,6 +163,9 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:read')] },
     async (request, reply) => {
       const { clientId } = request.query as { clientId?: string };
+      if (clientId && !isValidUuid(clientId)) {
+        return reply.code(400).send({ error: 'Identificador de cliente inválido.' });
+      }
       const scope = await resolveUserScope(db, request.user);
 
       if (clientId && !canAccessClient(scope, clientId)) {
@@ -194,6 +210,10 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       if (!client) {
         return reply.code(404).send({ error: 'Cliente informado não existe.' });
       }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, client.id)) {
+        return reply.code(403).send({ error: 'Sem permissão para criar unidade neste cliente.' });
+      }
       try {
         const [created] = await db.insert(operationalUnits).values(parsed.data).returning();
         await writeAuditLog(db, {
@@ -219,6 +239,9 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:read')] },
     async (request, reply) => {
       const { unitId } = request.query as { unitId?: string };
+      if (unitId && !isValidUuid(unitId)) {
+        return reply.code(400).send({ error: 'Identificador de unidade inválido.' });
+      }
       const scope = await resolveUserScope(db, request.user);
 
       if (unitId) {
@@ -270,6 +293,10 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       if (!check.ok || !check.resolved) {
         return reply.code(400).send({ error: check.error });
       }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, check.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para criar área nesta unidade.' });
+      }
       try {
         const [created] = await db.insert(areas).values(parsed.data).returning();
         await writeAuditLog(db, {
@@ -295,6 +322,9 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:read')] },
     async (request, reply) => {
       const { areaId } = request.query as { areaId?: string };
+      if (areaId && !isValidUuid(areaId)) {
+        return reply.code(400).send({ error: 'Identificador de área inválido.' });
+      }
       const scope = await resolveUserScope(db, request.user);
 
       if (areaId) {
@@ -351,6 +381,14 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       if (!parsed.success) {
         return reply.code(400).send({ error: 'Dados inválidos', details: parsed.error.flatten() });
       }
+      const areaCheck = await validateHierarchyChain(db, { areaId: parsed.data.areaId });
+      if (!areaCheck.ok || !areaCheck.resolved) {
+        return reply.code(400).send({ error: areaCheck.error });
+      }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, areaCheck.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para criar subárea nesta área.' });
+      }
       let level = parsed.data.level;
       if (parsed.data.parentSubareaId) {
         const [parent] = await db
@@ -384,6 +422,11 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
         unitId?: string;
         areaId?: string;
       };
+      for (const [lbl, val] of [['cliente', clientId], ['unidade', unitId], ['área', areaId]] as const) {
+        if (val && !isValidUuid(val)) {
+          return reply.code(400).send({ error: `Identificador de ${lbl} inválido.` });
+        }
+      }
       const scope = await resolveUserScope(db, request.user);
       if (clientId && !canAccessClient(scope, clientId)) {
         return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
@@ -421,6 +464,10 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       });
       if (!check.ok || !check.resolved) {
         return reply.code(400).send({ error: check.error });
+      }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, check.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para criar TAG nesta unidade.' });
       }
 
       if (parsed.data.subareaId) {
@@ -470,6 +517,11 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
         areaId?: string;
         tagId?: string;
       };
+      for (const [lbl, val] of [['cliente', clientId], ['unidade', unitId], ['área', areaId], ['TAG', tagId]] as const) {
+        if (val && !isValidUuid(val)) {
+          return reply.code(400).send({ error: `Identificador de ${lbl} inválido.` });
+        }
+      }
       const scope = await resolveUserScope(db, request.user);
       if (clientId && !canAccessClient(scope, clientId)) {
         return reply.code(403).send({ error: 'Acesso negado a este cliente.' });
@@ -511,6 +563,10 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       if (!check.ok || !check.resolved || !check.resolved.unitId || !check.resolved.areaId) {
         return reply.code(400).send({ error: check.error ?? 'TAG inválida.' });
       }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, check.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para criar equipamento nesta TAG.' });
+      }
 
       const [created] = await db
         .insert(equipments)
@@ -536,6 +592,8 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
           cycleNumber: 1,
           installedAt: created.installedAt ?? new Date(),
           expectedLifeHours: parsed.data.expectedBladeLifeHours ?? null,
+          initialThicknessMm: 100,
+          currentThicknessMm: 100,
           remainingConditionPercent: 100,
           status: 'ATIVO',
         });
@@ -561,6 +619,7 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('equipment:read')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de equipamento inválido.' });
       const [eqRow] = await db.select().from(equipments).where(eq(equipments.id, id));
       if (!eqRow) return reply.code(404).send({ error: 'Equipamento não encontrado.' });
 
@@ -609,6 +668,9 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('equipment:read')] },
     async (request, reply) => {
       const { equipmentId } = request.query as { equipmentId?: string };
+      if (equipmentId && !isValidUuid(equipmentId)) {
+        return reply.code(400).send({ error: 'Identificador de equipamento inválido.' });
+      }
       const scope = await resolveUserScope(db, request.user);
 
       if (equipmentId) {
@@ -650,6 +712,10 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       if (!check.ok || !check.resolved) {
         return reply.code(400).send({ error: check.error });
       }
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, check.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Sem permissão para criar componente neste equipamento.' });
+      }
       const existingCycles = await db
         .select()
         .from(components)
@@ -683,6 +749,13 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
+      const [existing] = await db.select().from(operationalUnits).where(eq(operationalUnits.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Unidade não encontrada.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       await db.delete(operationalUnits).where(eq(operationalUnits.id, id));
       return reply.send({ deleted: true });
     }
@@ -693,6 +766,13 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
+      const check = await validateHierarchyChain(db, { areaId: id });
+      if (!check.ok || !check.resolved) return reply.code(404).send({ error: 'Área não encontrada.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, check.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       await db.delete(areas).where(eq(areas.id, id));
       return reply.send({ deleted: true });
     }
@@ -703,6 +783,15 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
+      const [existing] = await db.select().from(subareas).where(eq(subareas.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Subárea não encontrada.' });
+      const check = await validateHierarchyChain(db, { areaId: existing.areaId });
+      if (!check.ok || !check.resolved) return reply.code(404).send({ error: 'Área não encontrada.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, check.resolved.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       await db.delete(subareas).where(eq(subareas.id, id));
       return reply.send({ deleted: true });
     }
@@ -713,6 +802,13 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
+      const [existing] = await db.select().from(tags).where(eq(tags.id, id));
+      if (!existing) return reply.code(404).send({ error: 'TAG não encontrada.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       await db.delete(tags).where(eq(tags.id, id));
       return reply.send({ deleted: true });
     }
@@ -723,9 +819,31 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
       const body = request.body as Record<string, unknown>;
+      const patchSchema = z.object({
+        code: z.string().min(1).max(60).optional(),
+        name: z.string().min(1).max(160).optional(),
+        conveyorName: z.string().min(1).max(160).optional(),
+        conveyorLengthMeters: z.number().positive().nullable().optional(),
+        beltWidthMm: z.number().positive().nullable().optional(),
+        beltSpeedMs: z.number().positive().nullable().optional(),
+        transportedMaterial: z.string().max(120).nullable().optional(),
+        dailyOperatingHours: z.number().min(0).max(24).nullable().optional(),
+        beltCondition: z.enum(OPERATIONAL_CONDITIONS).optional(),
+        beltPreexistingDamage: z.string().max(500).nullable().optional(),
+        technicalSpecsJson: z.record(z.unknown()).optional(),
+      });
+      const parsedPatch = patchSchema.safeParse(body);
+      if (!parsedPatch.success) {
+        return reply.code(400).send({ error: 'Dados da TAG inválidos.', details: parsedPatch.error.flatten() });
+      }
       const [existing] = await db.select().from(tags).where(eq(tags.id, id));
       if (!existing) return reply.code(404).send({ error: 'TAG não encontrada.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
 
       const [updated] = await db
         .update(tags)
@@ -788,6 +906,7 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('hierarchy:read')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador de TAG inválido.' });
       const [tagRow] = await db.select().from(tags).where(eq(tags.id, id));
       if (!tagRow) return reply.code(404).send({ error: 'TAG não encontrada.' });
 
@@ -895,26 +1014,53 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('equipment:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
       const body = request.body as Record<string, unknown>;
+      const eqPatchSchema = z.object({
+        manufacturer: z.string().min(1).max(120).optional(),
+        model: z.string().min(1).max(120).optional(),
+        serialNumber: z.string().max(100).nullable().optional(),
+        scraperPosition: z.enum(SCRAPER_POSITIONS).optional(),
+        bladeModel: z.string().max(100).nullable().optional(),
+        bladeMaterial: z.string().max(100).nullable().optional(),
+        bladeQuantity: z.number().int().min(1).optional(),
+        supplyMode: z.enum(SUPPLY_MODES).optional(),
+        operationalCondition: z.enum(OPERATIONAL_CONDITIONS).optional(),
+        inspectionIntervalDays: z.number().int().min(1).max(365).optional(),
+        notes: z.string().max(1000).nullable().optional(),
+      });
+      const parsedEqPatch = eqPatchSchema.safeParse(body);
+      if (!parsedEqPatch.success) {
+        return reply.code(400).send({ error: 'Dados do equipamento inválidos.', details: parsedEqPatch.error.flatten() });
+      }
       const [existing] = await db.select().from(equipments).where(eq(equipments.id, id));
       if (!existing) return reply.code(404).send({ error: 'Equipamento não encontrado.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       const [updated] = await db
         .update(equipments)
         .set({
-          manufacturer: typeof body.manufacturer === 'string' ? body.manufacturer : existing.manufacturer,
-          model: typeof body.model === 'string' ? body.model : existing.model,
+          manufacturer: typeof body.manufacturer === 'string' && body.manufacturer.trim() ? body.manufacturer.trim() : existing.manufacturer,
+          model: typeof body.model === 'string' && body.model.trim() ? body.model.trim() : existing.model,
           serialNumber: body.serialNumber !== undefined ? (body.serialNumber as string | null) : existing.serialNumber,
           scraperPosition: typeof body.scraperPosition === 'string' ? body.scraperPosition : existing.scraperPosition,
           bladeModel: body.bladeModel !== undefined ? (body.bladeModel as string | null) : existing.bladeModel,
           bladeMaterial: body.bladeMaterial !== undefined ? (body.bladeMaterial as string | null) : existing.bladeMaterial,
-          bladeQuantity: typeof body.bladeQuantity === 'number' ? body.bladeQuantity : existing.bladeQuantity,
+          bladeQuantity:
+            typeof body.bladeQuantity === 'number' && Number.isInteger(body.bladeQuantity) && body.bladeQuantity >= 1
+              ? body.bladeQuantity
+              : existing.bladeQuantity,
           supplyMode: typeof body.supplyMode === 'string' ? body.supplyMode : existing.supplyMode,
           operationalCondition:
             typeof body.operationalCondition === 'string'
               ? body.operationalCondition
               : existing.operationalCondition,
           inspectionIntervalDays:
-            typeof body.inspectionIntervalDays === 'number'
+            typeof body.inspectionIntervalDays === 'number' &&
+            Number.isInteger(body.inspectionIntervalDays) &&
+            body.inspectionIntervalDays >= 1
               ? body.inspectionIntervalDays
               : existing.inspectionIntervalDays,
           notes: body.notes !== undefined ? (body.notes as string | null) : existing.notes,
@@ -931,6 +1077,13 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('equipment:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
+      const [existing] = await db.select().from(equipments).where(eq(equipments.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Equipamento não encontrado.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       await db.delete(equipments).where(eq(equipments.id, id));
       return reply.send({ deleted: true });
     }
@@ -941,6 +1094,13 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
     { preHandler: [requirePermission('equipment:write')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      if (!isValidUuid(id)) return reply.code(400).send({ error: 'Identificador inválido.' });
+      const [existing] = await db.select().from(components).where(eq(components.id, id));
+      if (!existing) return reply.code(404).send({ error: 'Componente não encontrado.' });
+      const scope = await resolveUserScope(db, request.user);
+      if (!canAccessClient(scope, existing.clientId)) {
+        return reply.code(403).send({ error: 'Acesso negado.' });
+      }
       await db.delete(components).where(eq(components.id, id));
       return reply.send({ deleted: true });
     }
@@ -1119,8 +1279,20 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
       if (!file) {
         return reply.code(400).send({ error: 'Envie um arquivo Excel (.xlsx ou .xls).' });
       }
-      const buffer = await file.toBuffer();
-      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      let workbook: XLSX.WorkBook;
+      try {
+        const buffer = await file.toBuffer();
+        if (!isValidExcelBuffer(buffer)) {
+          return reply.code(400).send({ error: 'Arquivo Excel inválido ou corrompido. Envie um arquivo .xlsx ou .xls real.' });
+        }
+        workbook = XLSX.read(buffer, { type: 'buffer' });
+      } catch {
+        return reply.code(400).send({ error: 'Arquivo Excel inválido ou corrompido. Envie um arquivo .xlsx ou .xls válido.' });
+      }
+      if (!workbook.SheetNames.length) {
+        return reply.code(400).send({ error: 'A planilha enviada não possui abas.' });
+      }
+      const scope = await resolveUserScope(db, request.user);
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
 
@@ -1158,10 +1330,33 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
             });
             continue;
           }
+          const normalizedUf = uf || 'MG';
+          if (!(BRAZILIAN_STATES as readonly string[]).includes(normalizedUf)) {
+            summary.errors.push({ row: rowNum, message: `UF inválida: "${normalizedUf}".` });
+            continue;
+          }
+          const rawPos = String(r.raspador_posicao ?? 'PRIMARIO').trim().toUpperCase() || 'PRIMARIO';
+          if (!(SCRAPER_POSITIONS as readonly string[]).includes(rawPos)) {
+            summary.errors.push({ row: rowNum, message: `Posição de raspador inválida: "${rawPos}".` });
+            continue;
+          }
+          const rawSupply = String(r.modalidade_fornecimento ?? 'VENDA').trim().toUpperCase() || 'VENDA';
+          if (!(SUPPLY_MODES as readonly string[]).includes(rawSupply)) {
+            summary.errors.push({ row: rowNum, message: `Modalidade inválida: "${rawSupply}".` });
+            continue;
+          }
 
           // 1. Client
           let [client] = await db.select().from(clients).where(eq(clients.cnpj, cnpj));
+          if (client && !canAccessClient(scope, client.id)) {
+            summary.errors.push({ row: rowNum, message: 'Sem permissão para importar dados neste cliente.' });
+            continue;
+          }
           if (!client) {
+            if (!scope.unrestricted) {
+              summary.errors.push({ row: rowNum, message: 'Sem permissão para criar novo cliente.' });
+              continue;
+            }
             [client] = await db
               .insert(clients)
               .values({ legalName, tradeName, cnpj })
@@ -1184,7 +1379,7 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
                 code: unitCode,
                 name: unitName || unitCode,
                 city: city || 'Não informada',
-                state: uf || 'MG',
+                state: normalizedUf,
               })
               .returning();
             summary.unitsCreated++;
@@ -1268,7 +1463,8 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
             } else {
               const bladeModelVal = String(r.lamina_modelo ?? '').trim() || null;
               const bladeMaterialVal = String(r.lamina_material ?? '').trim() || null;
-              const bladeQtyVal = Number(r.lamina_quantidade) || 1;
+              const bladeQtyRaw = Number(r.lamina_quantidade);
+              const bladeQtyVal = Number.isFinite(bladeQtyRaw) && bladeQtyRaw >= 1 ? Math.round(bladeQtyRaw) : 1;
               const manufacturerVal = String(r.equipamento_fabricante ?? 'Proflux').trim();
               const [createdEq] = await db
                 .insert(equipments)
@@ -1282,7 +1478,7 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
                   serialNumber: serial,
                   equipmentType: String(r.equipamento_tipo ?? 'Raspador').trim(),
                   scraperType: String(r.raspador_tipo ?? '').trim() || null,
-                  scraperPosition: String(r.raspador_posicao ?? 'PRIMARIO').trim().toUpperCase(),
+                  scraperPosition: rawPos,
                   beltWidthMm: Number(r.largura_correia_mm) || null,
                   beltSpeedMs: Number(r.velocidade_correia_ms) || null,
                   transportedMaterial: String(r.material_transportado ?? '').trim() || null,
@@ -1290,7 +1486,7 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
                   bladeMaterial: bladeMaterialVal,
                   bladeQuantity: bladeQtyVal,
                   installedAt: new Date(),
-                  supplyMode: String(r.modalidade_fornecimento ?? 'VENDA').trim().toUpperCase(),
+                  supplyMode: rawSupply,
                 })
                 .returning();
 
@@ -1305,6 +1501,8 @@ export async function registerHierarchyRoutes(app: FastifyInstance, db: AppDatab
                   quantity: bladeQtyVal,
                   cycleNumber: 1,
                   installedAt: new Date(),
+                  initialThicknessMm: 100,
+                  currentThicknessMm: 100,
                   remainingConditionPercent: 100,
                   status: 'ATIVO',
                 });

@@ -106,7 +106,10 @@ export default function App() {
       finishedAt: now.toISOString(),
       latitude,
       longitude,
-      remainingConditionPercent: Number(remainingPercent) || 70,
+      remainingConditionPercent:
+        remainingPercent.trim() !== '' && Number.isFinite(Number(remainingPercent))
+          ? Math.min(100, Math.max(0, Number(remainingPercent)))
+          : 70,
       technicalNotes: notes || 'Inspeção registrada via aplicativo móvel Proflux Campo.',
       signatureDataUrl: 'mobile-signed',
     };
